@@ -1,0 +1,5 @@
+.tabs { display: flex; gap: var(--s-2); overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.tabs::-webkit-scrollbar { display: none; }
+.late { margin-left: var(--s-2); }
+.number { font-weight: 600; white-space: nowrap; }
+.busy { color: var(--ink-3); font-size: var(--fs-sm); }
