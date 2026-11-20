@@ -1,0 +1,106 @@
+// Detalle de un cambio o devolución web, con sus acciones según el estado.
+import { useEffect, useState } from 'react';
+import {
+  KIND_LABELS, REASON_LABELS, STATUS_LABELS, STATUS_TONES, isBusy, uploadWebReturnFile, webReturnAction,
+} from '../../lib/webReturns.js';
+import { Chip, Notice } from '../../components/ui.jsx';
+import { useApiData } from './adminParts.jsx';
+import { ActionBar, ActionDialog, FileButton } from './WebReturnActions.jsx';
+import { CustomerCard, EvidenceCard, HistoryCard, LinesCard, LogisticsCard, MoneyCard, OdooCard } from './webReturnSections.jsx';
+import styles from './admin.module.css';
+import local from './webReturns.module.css';
+
+const ENDPOINTS = { approve: 'approve', reject: 'reject', derive: 'derive', receive: 'receive', refund: 'refund-done', close: 'close' };
+
+export default function WebReturnDetail({ id, onBack, onEdit, onChanged }) {
+  const detail = useApiData(`/admin/web-returns/${encodeURIComponent(id)}`);
+  const { reload } = detail;
+  const r = detail.data;
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState('');
+  const [dialog, setDialog] = useState(null);
+  const busy = isBusy(r);
+  const locked = running || busy;
+
+  // Mientras otra persona (o el bot) la procesa, se vuelve a consultar cada 5 s.
+  useEffect(() => {
+    if (!busy) return undefined;
+    const timer = setInterval(reload, 5000);
+    return () => clearInterval(timer);
+  }, [busy, reload]);
+
+  const run = async (work, { closeDialog = true } = {}) => {
+    setRunning(true);
+    setError('');
+    try {
+      await work();
+      if (closeDialog) setDialog(null);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRunning(false);
+      reload();
+      onChanged?.();
+    }
+  };
+
+  const act = (body) => run(() => webReturnAction(id, ENDPOINTS[dialog], body));
+  const upload = (target) => (file) => run(() => uploadWebReturnFile(id, target, file));
+  const open = (kind) => { setError(''); setDialog(kind); };
+
+  if (!r) {
+    return (
+      <div className={styles.view}>
+        <div><button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>← Volver</button></div>
+        <Notice kind="error">{detail.error}</Notice>
+        {detail.loading && <p className={styles.muted}>Cargando…</p>}
+      </div>
+    );
+  }
+
+  const editable = r.status === 'pendiente_aprobacion';
+  return (
+    <div className={styles.view}>
+      <div><button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>← Volver a la lista</button></div>
+      <header className={styles.viewHead}>
+        <div className={local.titleRow}>
+          <h1 className={styles.viewTitle}>{r.number}</h1>
+          <Chip tone={STATUS_TONES[r.status] ?? 'neutral'}>{STATUS_LABELS[r.status] ?? r.status}</Chip>
+          <span className={styles.muted}>{KIND_LABELS[r.kind] ?? r.kind} · {REASON_LABELS[r.reason] ?? r.reason}</span>
+          {r.purchase?.late && <Chip tone="removed">Fuera de plazo</Chip>}
+          {busy && <span className={local.busy}>Procesando{r.busy?.by ? ` (${r.busy.by})` : ''}…</span>}
+        </div>
+        <ActionBar r={r} locked={locked} onEdit={onEdit} open={open} onLabel={upload('label')} />
+      </header>
+
+      {!dialog && <Notice kind="error" onClose={error ? () => setError('') : undefined}>{error}</Notice>}
+
+      <div className={local.detailGrid}>
+        <CustomerCard r={r} />
+        <MoneyCard r={r} />
+        <div className={styles.span2}><LinesCard r={r} /></div>
+        <div className={styles.span2}>
+          <EvidenceCard r={r} upload={editable ? <FileButton label="Agregar evidencia" disabled={locked} onFile={upload('evidence')} /> : null} />
+        </div>
+        <LogisticsCard r={r} />
+        <OdooCard
+          r={r}
+          retry={editable ? (
+            <button type="button" className="btn btn-secondary btn-sm" disabled={locked} onClick={() => open('approve')}>
+              {locked ? 'Procesando…' : 'Reintentar aprobación'}
+            </button>
+          ) : null}
+        />
+        <div className={styles.span2}><HistoryCard r={r} /></div>
+      </div>
+
+      {dialog && (
+        <ActionDialog
+          kind={dialog} r={r} saving={locked} error={error}
+          onCancel={() => { if (!running) setDialog(null); }}
+          onSubmit={act}
+        />
+      )}
+    </div>
+  );
+}

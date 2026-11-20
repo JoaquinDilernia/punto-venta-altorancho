@@ -31,3 +31,73 @@ export async function fetchPendingCount() {
   const data = await api('/admin/web-returns/count');
   return Number(data?.pending) || 0;
 }
+
+export const MODE_LABELS = {
+  retiro_domicilio: 'Retiro a domicilio',
+  envio_cliente: 'Lo envía el cliente',
+  logistica_paga_cliente: 'Logística nuestra (paga el cliente)',
+  derivado_local: 'Derivado a local',
+};
+export const PAYER_LABELS = { altorancho: 'Altorancho', cliente: 'Cliente' };
+export const CHANNEL_LABELS = { whatsapp: 'WhatsApp', instagram: 'Instagram', manual: 'Manual' };
+export const ZONE_LABELS = { amba: 'AMBA', interior: 'Interior' };
+
+export const HISTORY_LABELS = {
+  created: 'Creada',
+  edited: 'Editada',
+  evidence: 'Evidencia agregada',
+  label: 'Etiqueta cargada',
+  approve: 'Aprobada',
+  reject: 'Rechazada',
+  derive: 'Derivada a local',
+  receive: 'Recibida',
+  refundDone: 'Reintegro hecho',
+  close: 'Cerrada',
+  'stale-busy-cleared': 'Se liberó un proceso trabado',
+};
+
+export const PICKING_STATE_LABELS = {
+  draft: 'borrador', waiting: 'en espera', confirmed: 'en espera', assigned: 'listo', done: 'validado', cancel: 'cancelado',
+};
+
+// Mismo tope que el servidor.
+export const MAX_FILE_BYTES = 15 * 1024 * 1024;
+export const FILE_ACCEPT = 'image/jpeg,image/png,image/webp,video/mp4,application/pdf';
+
+// Un proceso trabado (más de 5 min, igual que el servidor) ya no bloquea.
+const BUSY_STALE_MS = 5 * 60 * 1000;
+export function isBusy(request, now = Date.now()) {
+  const at = Date.parse(request?.busy?.at);
+  return !!request?.busy && Number.isFinite(at) && now - at <= BUSY_STALE_MS;
+}
+
+export const webReturnAction = (id, action, body = {}) =>
+  api(`/admin/web-returns/${encodeURIComponent(id)}/${action}`, { method: 'POST', body });
+
+// Lee el archivo y lo manda como { base64, mimetype } (sin el prefijo data:).
+export async function uploadWebReturnFile(id, target, file) {
+  if (!file) throw new Error('Falta el archivo');
+  if (file.size > MAX_FILE_BYTES) throw new Error('El archivo puede pesar hasta 15 MB');
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('No se pudo leer el archivo'));
+    reader.readAsDataURL(file);
+  });
+  const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+  return api(`/admin/web-returns/${encodeURIComponent(id)}/${target}`, { method: 'POST', body: { base64, mimetype: file.type } });
+}
+
+// Montos como los calcula el servidor al aprobar (antes de aprobar son una estimación).
+const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+const r2 = (n) => Math.round(n * 100) / 100;
+export function estimateMoney({ kind, returnLines = [], newLines = [], logistics = {} }) {
+  const returnValue = r2(returnLines.reduce((s, l) => s + num(l.qty) * num(l.unitValue), 0));
+  const newValue = kind === 'cambio' ? r2(newLines.reduce((s, l) => s + num(l.qty) * num(l.price), 0)) : 0;
+  const ship = num(logistics?.shippingCharge);
+  if (kind === 'cambio') {
+    const net = r2(newValue - returnValue);
+    return { returnValue, newValue, net, differenceToCollect: r2(Math.max(net, 0) + ship), refundPending: r2(Math.max(-net, 0)) };
+  }
+  return { returnValue, newValue, net: -returnValue, differenceToCollect: r2(ship), refundPending: returnValue };
+}

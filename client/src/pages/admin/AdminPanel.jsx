@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getSession } from '../../lib/session.js';
 import SidebarShell from '../../components/SidebarShell.jsx';
 import AdminStatsView from './AdminStatsView.jsx';
@@ -10,7 +10,7 @@ import UsersView from './UsersView.jsx';
 import LocalesView from './LocalesView.jsx';
 import SettingsView from './SettingsView.jsx';
 import CreditsView from './CreditsView.jsx';
-import WebReturnsView from './WebReturnsView.jsx';
+import WebReturnsModule from './WebReturnsModule.jsx';
 import { fetchPendingCount } from '../../lib/webReturns.js';
 
 const ITEMS = [
@@ -27,7 +27,7 @@ const ITEMS = [
 ];
 
 const VIEWS = {
-  'cambios-web': WebReturnsView,
+  'cambios-web': WebReturnsModule,
   estadisticas: AdminStatsView,
   historial: AdminHistoryView,
   cajas: CashSessionsView,
@@ -46,17 +46,21 @@ export default function AdminPanel() {
   const [pending, setPending] = useState(0);
 
   // Solicitudes web por aprobar: se consulta al abrir y cada 60 s. Si falla, queda en 0.
-  useEffect(() => {
-    let alive = true;
-    const tick = () => fetchPendingCount().then((n) => { if (alive) setPending(n); }).catch(() => { if (alive) setPending(0); });
-    tick();
-    const timer = setInterval(tick, 60000);
-    return () => { alive = false; clearInterval(timer); };
+  // `refreshPending` también lo llama el módulo después de cada acción.
+  const alive = useRef(true);
+  const refreshPending = useCallback(() => {
+    fetchPendingCount().then((n) => { if (alive.current) setPending(n); }).catch(() => { if (alive.current) setPending(0); });
   }, []);
+  useEffect(() => {
+    alive.current = true;
+    refreshPending();
+    const timer = setInterval(refreshPending, 60000);
+    return () => { alive.current = false; clearInterval(timer); };
+  }, [refreshPending]);
   const items = ITEMS.map((i) => (i.value === 'cambios-web' ? { ...i, badge: pending } : i));
   return (
     <SidebarShell panel="admin" userName={user?.name} items={items} active={view} onSelect={setView}>
-      <View key={view} />
+      <View key={view} onBadgeRefresh={refreshPending} />
     </SidebarShell>
   );
 }

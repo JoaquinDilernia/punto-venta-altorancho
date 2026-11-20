@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatDateTime } from '../../lib/format.js';
 import { KIND_LABELS, REASON_LABELS, STATUS_LABELS, STATUS_TONES } from '../../lib/webReturns.js';
 import { Chip, EmptyState, Notice } from '../../components/ui.jsx';
@@ -12,7 +12,7 @@ const TABS = [
   { value: 'todas', label: 'Todas', status: '' },
 ];
 
-export default function WebReturnsView({ onOpen, onNew }) {
+export default function WebReturnsView({ onOpen, onNew, refreshKey = 0 }) {
   const [tab, setTab] = useState('pendiente');
   const [text, setText] = useState('');
   const [q, setQ] = useState('');
@@ -23,6 +23,14 @@ export default function WebReturnsView({ onOpen, onNew }) {
   if (q) params.set('q', q);
   const qs = params.toString();
   const list = useApiData(`/admin/web-returns${qs ? `?${qs}` : ''}`);
+  // Al volver del detalle se recarga (puede haber cambiado de estado).
+  const { reload } = list;
+  const lastKey = useRef(refreshKey);
+  useEffect(() => {
+    if (refreshKey === lastKey.current) return;
+    lastKey.current = refreshKey;
+    reload();
+  }, [refreshKey, reload]);
   const rows = Array.isArray(list.data) ? list.data : (list.data?.returns ?? []);
 
   const search = (e) => { e.preventDefault(); setQ(text.trim()); };

@@ -3,3 +3,26 @@
 .late { margin-left: var(--s-2); }
 .number { font-weight: 600; white-space: nowrap; }
 .busy { color: var(--ink-3); font-size: var(--fs-sm); }
+
+/* Detalle */
+.titleRow { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3); }
+.detailGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-4); align-items: start; }
+.cardHead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2); }
+.subTitle { font-size: var(--fs-sm); font-weight: 600; color: var(--ink-2); }
+.kv { font-size: var(--fs-sm); }
+.kvValue { text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.note { font-size: var(--fs-sm); color: var(--ink-2); white-space: pre-wrap; }
+.error { color: var(--removed); font-weight: 600; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.errorBox { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-2); padding: var(--s-3); border-radius: var(--r-md); background: var(--removed-bg); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--s-3); }
+.evidenceMedia { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-md); background: var(--wash); }
+.evidenceFile, .evidenceMissing { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; padding: var(--s-3); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--wash); font-size: var(--fs-sm); text-align: center; }
+.evidenceMissing { color: var(--ink-3); }
+.history { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
+.history li { display: flex; justify-content: space-between; gap: var(--s-4); padding: 6px 0; border-bottom: 1px solid var(--line); }
+.summary { display: flex; flex-direction: column; gap: var(--s-3); font-size: var(--fs-sm); }
+.summary ul { margin: var(--s-1) 0 0; padding-left: var(--s-5); }
+
+@container view (max-width: 900px) {
+  .detailGrid { grid-template-columns: minmax(0, 1fr); }
+}
