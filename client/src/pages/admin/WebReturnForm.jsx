@@ -127,7 +127,13 @@ export default function WebReturnForm({ request, onCancel, onSaved }) {
       : s.sel.filter((x) => String(x.purchaseLineId) !== String(l.purchaseLineId)),
   }));
   const patchLine = (key, patch) => setF((s) => ({ ...s, sel: s.sel.map((l) => (String(l.purchaseLineId) === key ? { ...l, ...patch } : l)) }));
-  const addNew = (p) => setF((s) => ({ ...s, newLines: [...s.newLines, { productId: p.productId, sku: p.sku, name: p.name, qty: 1, price: '', listPrice: p.basePrice ?? null }] }));
+  // Precio por defecto: si es el mismo producto que vuelve, su valor de compra
+  // (la diferencia queda en 0); si no, el precio actual, como en el cambio del local.
+  const addNew = (p) => setF((s) => {
+    const same = s.sel.map((l) => lineInfo(l.purchaseLineId)).find((l) => l && String(l.productId) === String(p.productId));
+    const price = moneyText(same ? same.unitValue : p.basePrice);
+    return { ...s, newLines: [...s.newLines, { productId: p.productId, sku: p.sku, name: p.name, qty: 1, price, listPrice: p.basePrice ?? null }] };
+  });
   const changeNew = (i, patch) => setF((s) => ({ ...s, newLines: s.newLines.map((l, j) => (j === i ? { ...l, ...patch } : l)) }));
   const removeNew = (i) => setF((s) => ({ ...s, newLines: s.newLines.filter((_, j) => j !== i) }));
 

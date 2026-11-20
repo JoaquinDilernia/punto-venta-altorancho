@@ -149,7 +149,7 @@ export function NewLinesSection({ lines, onAdd, onChange, onRemove }) {
           </table>
         </div>
       )}
-      <p className={styles.hint}>El precio a cobrar va en 0 salvo que haya que cobrar algo por el producto nuevo. La lista es solo de referencia.</p>
+      <p className={styles.hint}>Si es el mismo producto que vuelve, el precio arranca en lo que pagó (la diferencia queda en 0); si no, en el precio actual. Se puede cambiar.</p>
       <ProductSearch payMethods={[]} onPick={onAdd} pickLabel="Elegir" />
     </Section>
   );
