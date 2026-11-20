@@ -60,6 +60,7 @@ export default function WebReturnForm({ request, onCancel, onSaved }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const seq = useRef(0);
+  const requestId = request?.id ?? null;
 
   const suggested = suggestedDestination(f.reason, web);
 
@@ -70,7 +71,9 @@ export default function WebReturnForm({ request, onCancel, onSaved }) {
     setSearching(true);
     setError('');
     try {
-      const data = await api(`/admin/web-returns/purchase/${encodeURIComponent(n)}`);
+      // Al editar, la propia solicitud no descuenta lo disponible.
+      const exclude = requestId ? `?exclude=${encodeURIComponent(requestId)}` : '';
+      const data = await api(`/admin/web-returns/purchase/${encodeURIComponent(n)}${exclude}`);
       if (id !== seq.current) return;
       setPreview(data);
       setF((s) => {
@@ -87,7 +90,7 @@ export default function WebReturnForm({ request, onCancel, onSaved }) {
     } finally {
       if (id === seq.current) setSearching(false);
     }
-  }, []);
+  }, [requestId]);
 
   // Al editar se lee el pedido para conocer lo disponible, sin perder lo elegido.
   const initialRef = request?.purchase?.ref;
