@@ -1,5 +1,5 @@
 // Detalle de un cambio o devolución web, con sus acciones según el estado.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   KIND_LABELS, REASON_LABELS, STATUS_LABELS, STATUS_TONES, isBusy, uploadWebReturnFile, webReturnAction,
 } from '../../lib/webReturns.js';
@@ -12,10 +12,22 @@ import local from './webReturns.module.css';
 
 const ENDPOINTS = { approve: 'approve', reject: 'reject', derive: 'derive', receive: 'receive', refund: 'refund-done', close: 'close' };
 
-export default function WebReturnDetail({ id, onBack, onEdit, onChanged }) {
+// `reloadKey`: al cambiar, se vuelve a leer (después de editar). `notice`: aviso
+// que deja el formulario (p. ej. archivos que no se subieron).
+export default function WebReturnDetail({ id, reloadKey = 0, notice, onNotice, onBack, onEdit, onChanged }) {
   const detail = useApiData(`/admin/web-returns/${encodeURIComponent(id)}`);
   const { reload } = detail;
-  const r = detail.data;
+  // Si una recarga falla, se siguen mostrando los últimos datos con el error arriba
+  // (useApiData deja data en null; acá se guarda la última respuesta buena).
+  const [last, setLast] = useState(null);
+  useEffect(() => { if (detail.data) setLast(detail.data); }, [detail.data]);
+  const r = detail.data ?? last;
+  const lastKey = useRef(reloadKey);
+  useEffect(() => {
+    if (reloadKey === lastKey.current) return;
+    lastKey.current = reloadKey;
+    reload();
+  }, [reloadKey, reload]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const [dialog, setDialog] = useState(null);
@@ -73,6 +85,8 @@ export default function WebReturnDetail({ id, onBack, onEdit, onChanged }) {
         <ActionBar r={r} locked={locked} onEdit={onEdit} open={open} onLabel={upload('label')} />
       </header>
 
+      <Notice kind="error" onClose={notice ? () => onNotice?.('') : undefined}>{notice}</Notice>
+      {detail.error && <Notice kind="error">No se pudo actualizar ({detail.error}). Se muestran los últimos datos cargados.</Notice>}
       {!dialog && <Notice kind="error" onClose={error ? () => setError('') : undefined}>{error}</Notice>}
 
       <div className={local.detailGrid}>

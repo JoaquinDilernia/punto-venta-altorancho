@@ -101,3 +101,35 @@ export function estimateMoney({ kind, returnLines = [], newLines = [], logistics
   }
   return { returnValue, newValue, net: -returnValue, differenceToCollect: r2(ship), refundPending: returnValue };
 }
+
+// Plazo web (mismo cálculo que el servidor): días hábiles desde la compra, sin
+// sábados, domingos ni feriados de la configuración. Solo informativo.
+const DAY_MS = 86400000;
+function arDay(value) {
+  const s = String(value);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return Date.parse(`${s}T00:00:00Z`);
+  const d = new Date(Date.parse(s) - 3 * 3600 * 1000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+export function businessDaysBetween(from, to, holidays = []) {
+  const a = arDay(from);
+  const b = arDay(to);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+  const hol = new Set((holidays || []).map(String));
+  let n = 0;
+  for (let t = a + DAY_MS; t <= b; t += DAY_MS) {
+    const d = new Date(t);
+    const dow = d.getUTCDay();
+    if (dow === 0 || dow === 6 || hol.has(d.toISOString().slice(0, 10))) continue;
+    n += 1;
+  }
+  return n;
+}
+export const isLateEstimate = (purchaseDate, at, webSettings) => !!purchaseDate
+  && businessDaysBetween(purchaseDate, at, webSettings?.holidays) > (webSettings?.windowBusinessDays ?? 30);
+
+// Destinos con ubicación cargada y el sugerido según el motivo (como el servidor).
+export const destinationsOf = (webSettings) => (webSettings?.destinations ?? []).filter((d) => Number(d?.locationId) > 0);
+export const suggestedDestination = (reason, webSettings) => webSettings?.defaultDestinationByReason?.[reason] ?? '';
+
+export const ORIGIN_OPTIONS = ['IMPORTADO', 'NACIONAL', 'PROVEEDOR'];
