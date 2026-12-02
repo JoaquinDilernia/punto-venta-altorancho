@@ -5,7 +5,7 @@ import { parseMoney } from '../caja/money.js';
 import { Check, Drawer, numberText, slugify, useApiData } from './adminParts.jsx';
 import styles from './admin.module.css';
 
-const EMPTY = { id: null, label: '', discountPct: '0', odooName: '', odooJournal: '', hasDetails: false, details: [], order: '', active: true };
+const EMPTY = { id: null, label: '', discountPct: '0', odooName: '', odooJournal: '', operation: '', hasDetails: false, details: [], order: '', active: true };
 
 // Diario donde se registra el cobro en Odoo: 'local' = la caja de cada local.
 const journalText = (v) => (v == null ? '' : String(v));
@@ -13,7 +13,7 @@ const journalValue = (t) => (t === '' ? null : t === 'local' ? 'local' : Number(
 
 function toForm(m) {
   return {
-    id: m.id, label: m.label ?? '', discountPct: numberText(m.discountPct ?? 0), odooName: m.odooName ?? '', odooJournal: journalText(m.odooJournal),
+    id: m.id, label: m.label ?? '', discountPct: numberText(m.discountPct ?? 0), odooName: m.odooName ?? '', odooJournal: journalText(m.odooJournal), operation: m.operation ?? '',
     hasDetails: (m.details ?? []).length > 0, details: (m.details ?? []).map((d) => ({ ...d })),
     order: String(m.order ?? ''), active: m.active !== false,
   };
@@ -69,7 +69,7 @@ export default function PaymentMethodsView() {
     try {
       await api(`/admin/payment-methods/${encodeURIComponent(id)}`, {
         method: 'PUT',
-        body: { label: f.label.trim(), discountPct: pct.value, odooName: f.hasDetails ? null : f.odooName.trim(), odooJournal: journalValue(f.odooJournal), details, order, active: f.active },
+        body: { label: f.label.trim(), discountPct: pct.value, odooName: f.hasDetails ? null : f.odooName.trim(), odooJournal: journalValue(f.odooJournal), operation: f.operation || null, details, order, active: f.active },
       });
       setSaved(`${f.label.trim()} guardado.`);
       setEditing(null);
@@ -160,6 +160,15 @@ export default function PaymentMethodsView() {
               {journals.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
             </select>
             <span className={styles.hint}>Al facturar, la factura queda paga con un cobro en este diario.</span>
+          </label>
+          <label className="field">
+            <span className="field-label">N° de operación</span>
+            <select className="select" value={editing.operation} onChange={(e) => set('operation')(e.target.value)}>
+              <option value="">No se pide</option>
+              <option value="optional">Opcional</option>
+              <option value="required">Obligatorio</option>
+            </select>
+            <span className={styles.hint}>El de Mercado Pago (ticket del posnet o comprobante de la transferencia). Va en el cobro de Odoo para conciliarlo.</span>
           </label>
           <Check label="Medio activo" checked={editing.active} onChange={set('active')} />
         </Drawer>

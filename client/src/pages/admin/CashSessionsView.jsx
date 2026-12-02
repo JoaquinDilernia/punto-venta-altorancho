@@ -6,6 +6,8 @@ import { useApiData } from './adminParts.jsx';
 import styles from './admin.module.css';
 
 const TYPE_LABELS = { gasto: 'Gasto', retiro: 'Retiro', ingreso_usd: 'Dólares', traspaso: 'Entre cajas' };
+const BOXES = { fiscal: 'Caja con factura', internal: 'Caja sin factura' };
+const boxText = (m) => (m.type === 'gasto' || m.type === 'retiro' ? ` · ${BOXES[m.box] ?? 'Sin caja asignada'}` : '');
 const usd = (n) => `US$ ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(n ?? 0)}`;
 
 function Detail({ session, methodName }) {
@@ -25,6 +27,13 @@ function Detail({ session, methodName }) {
             <div><span>Fondo inicial</span><span className="num">{formatMoney(summary.openingCash)}</span></div>
             <div><span>Gastos</span><span className="num">− {formatMoney(summary.expenses)}</span></div>
             <div><span>Retiros</span><span className="num">− {formatMoney(summary.withdrawals)}</span></div>
+            {summary.boxes && (
+              <>
+                <div><span>Efectivo con factura</span><span className="num">{formatMoney(summary.boxes.fiscal)}</span></div>
+                <div><span>Efectivo sin factura</span><span className="num">{formatMoney(summary.boxes.internal)}</span></div>
+                {summary.boxes.unassigned > 0 && <div><span>Gastos y retiros sin caja asignada</span><span className="num">− {formatMoney(summary.boxes.unassigned)}</span></div>}
+              </>
+            )}
             {summary.usd?.amount > 0 && <div><span>Dólares recibidos</span><span className="num">{usd(summary.usd.amount)} ≈ {formatMoney(summary.usd.pesos)}</span></div>}
           </div>
         ) : (
@@ -40,7 +49,7 @@ function Detail({ session, methodName }) {
             <div key={m.id} className={m.voidedAt ? styles.voided : ''}>
               <span>
                 {TYPE_LABELS[m.type] ?? m.type} · {m.concept}
-                <span className={styles.muted}> · {formatDateTime(m.at)} · {m.by}{m.type === 'ingreso_usd' ? ` · ${usd(m.usdAmount)} a ${formatMoney(m.rate)}` : ''}{m.voidedAt ? ` · anulado por ${m.voidedBy}` : ''}</span>
+                <span className={styles.muted}>{boxText(m)} · {formatDateTime(m.at)} · {m.by}{m.type === 'ingreso_usd' ? ` · ${usd(m.usdAmount)} a ${formatMoney(m.rate)}` : ''}{m.voidedAt ? ` · anulado por ${m.voidedBy}` : ''}</span>
               </span>
               <span className="num">{formatMoney(m.amount)}</span>
             </div>

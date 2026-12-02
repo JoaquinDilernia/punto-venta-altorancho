@@ -96,7 +96,7 @@ function ExchangeReceipt({ order, locale, methodById }) {
         <h3>Plata</h3>
         {(order.payments ?? []).map((p) => (
           <p key={`p:${p.methodId}:${p.detailId ?? ''}`} className={styles.receiptRow}>
-            <span>Cobrado · {methodById.get(p.methodId)?.label ?? p.methodId}</span>
+            <span>Cobrado · {methodById.get(p.methodId)?.label ?? p.methodId}{p.operationNumber ? ` · op ${p.operationNumber}` : ''}</span>
             <span className="num">{p.amount != null ? formatMoney(p.amount) : formatMoney(order.totals?.collect ?? order.totals?.total)}</span>
           </p>
         ))}

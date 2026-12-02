@@ -10,14 +10,34 @@ const SPLIT_WARNING = 'Con pago dividido se aplica el menor descuento de los med
 const CONFIRM_NOUN = { venta: 'venta', cambio: 'cambio', devolucion: 'devolución' };
 const CASH_ONLY_METHOD = 'efectivo';
 
-const keyOf = (payments) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.amount ?? null]));
+const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.amount ?? null, withOp ? p.operationNumber ?? null : null]));
+// N° de operación de Mercado Pago: solo dígitos (el servidor también lo limpia).
+const opDigits = (s) => String(s ?? '').replace(/\D/g, '') || null;
+const withOp = (p, raw) => { const op = opDigits(raw); return op ? { ...p, operationNumber: op } : p; };
+
+function OperationInput({ method, value, onChange, onCommit, disabled, small = false }) {
+  if (!method?.operation) return null;
+  return (
+    <input
+      className={`input ${small ? 'input-sm ' : ''}num`}
+      inputMode="numeric"
+      aria-label={`N° de operación de ${method.label}`}
+      placeholder={method.operation === 'required' ? 'N° de operación (obligatorio)' : 'N° de operación (opcional)'}
+      value={value ?? ''}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onCommit}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onCommit?.(); } }}
+    />
+  );
+}
 const pct = (n) => `${String(n).replace('.', ',')} %`;
 
 function MethodSelect({ methods, row, onChange, disabled }) {
   const method = methods.find((m) => m.id === row.methodId);
   return (
     <>
-      <select className="select select-sm" aria-label="Medio de pago" value={row.methodId} disabled={disabled} onChange={(e) => onChange({ methodId: e.target.value, detailId: '' })}>
+      <select className="select select-sm" aria-label="Medio de pago" value={row.methodId} disabled={disabled} onChange={(e) => onChange({ methodId: e.target.value, detailId: '', operationNumber: '' })}>
         <option value="">Medio…</option>
         {methods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
@@ -68,9 +88,9 @@ export default function PaymentBox({
   const methodById = new Map([...(config.paymentMethods ?? []).map((m) => [m.id, m]), [creditMethod.id, saldoMethod]]);
 
   const [mode, setMode] = useState(saved.length > 1 ? 'split' : 'single');
-  const [single, setSingle] = useState({ methodId: saved[0]?.methodId ?? '', detailId: saved[0]?.detailId ?? '' });
+  const [single, setSingle] = useState({ methodId: saved[0]?.methodId ?? '', detailId: saved[0]?.detailId ?? '', operationNumber: saved[0]?.operationNumber ?? '' });
   const [rows, setRows] = useState(() => (saved.length > 1
-    ? saved.map((p) => ({ methodId: p.methodId, detailId: p.detailId ?? '', amount: moneyText(p.amount) }))
+    ? saved.map((p) => ({ methodId: p.methodId, detailId: p.detailId ?? '', amount: moneyText(p.amount), operationNumber: p.operationNumber ?? '' }))
     : []));
   const [splitError, setSplitError] = useState('');
   const [coupon, setCoupon] = useState('');
@@ -99,15 +119,16 @@ export default function PaymentBox({
   });
 
   const needsDetail = (id) => (methodById.get(id)?.details?.length ?? 0) > 0;
+  const opOf = (id) => methodById.get(id)?.operation ?? null;
   const rowComplete = (r) => Boolean(r.methodId) && (!needsDetail(r.methodId) || Boolean(r.detailId));
   const rowsPayload = () => {
     const parsed = rows.map((r) => ({ r, amount: parseMoney(r.amount) }));
     if (rows.length < 2 || parsed.some(({ r, amount }) => !rowComplete(r) || !amount.ok || amount.value <= 0)) return null;
-    return parsed.map(({ r, amount }) => ({ methodId: r.methodId, detailId: r.detailId || null, amount: round2(amount.value) }));
+    return parsed.map(({ r, amount }) => withOp({ methodId: r.methodId, detailId: r.detailId || null, amount: round2(amount.value) }, r.operationNumber));
   };
 
   const desired = mode === 'single'
-    ? (rowComplete(single) ? [{ methodId: single.methodId, detailId: single.detailId || null, amount: null }] : null)
+    ? (rowComplete(single) ? [withOp({ methodId: single.methodId, detailId: single.detailId || null, amount: null }, single.operationNumber)] : null)
     : rowsPayload();
   const paymentBlockers = [];
   const creditConsumed = Boolean(order.creditAllocation?.length);
@@ -126,26 +147,34 @@ export default function PaymentBox({
       paymentBlockers.push(`El saldo a favor alcanza para ${formatMoney(available)}: dividí el pago`);
     } else if (keyOf(desired) !== keyOf(saved)) {
       if (mode === 'split') paymentBlockers.push('Tocá "Aplicar pago dividido"');
+      else if (keyOf(desired, false) === keyOf(saved, false)) paymentBlockers.push(busy ? 'Se está guardando el n° de operación' : 'Tocá Enter en el n° de operación para guardarlo');
       else paymentBlockers.push(busy ? 'Se está guardando el medio de pago' : 'No se guardó el medio de pago: volvé a elegirlo');
     }
   }
+  const missingOp = editable && !noPayment && desired ? desired.find((p) => opOf(p.methodId) === 'required' && !p.operationNumber) : null;
+  if (missingOp) paymentBlockers.push(`Escribí el n° de operación de ${methodById.get(missingOp.methodId)?.label ?? missingOp.methodId}`);
   const allBlockers = [...paymentBlockers, ...blockers];
   const confirmDisabled = disabled || !canConfirm || Boolean(previewError) || allBlockers.length > 0;
 
   // ---- Pago simple ----
   function chooseMethod(m) {
-    setSingle({ methodId: m.id, detailId: '' });
+    setSingle({ methodId: m.id, detailId: '', operationNumber: '' });
     if (!m.details?.length) onPatch({ payments: [{ methodId: m.id, detailId: null }] });
   }
   function chooseDetail(detailId) {
     setSingle((s) => ({ ...s, detailId }));
-    if (detailId) onPatch({ payments: [{ methodId: single.methodId, detailId }] });
+    if (detailId) onPatch({ payments: [withOp({ methodId: single.methodId, detailId }, single.operationNumber)] });
+  }
+  function commitSingleOp() {
+    if (!rowComplete(single)) return;
+    const payment = withOp({ methodId: single.methodId, detailId: single.detailId || null, amount: null }, single.operationNumber);
+    if (keyOf([payment]) !== keyOf(saved)) onPatch({ payments: [payment] });
   }
 
   // ---- Pago dividido ----
   function startSplit() {
     setSplitError('');
-    setRows([{ ...single, amount: '' }, { methodId: '', detailId: '', amount: '' }]);
+    setRows([{ ...single, amount: '' }, { methodId: '', detailId: '', amount: '', operationNumber: '' }]);
     setMode('split');
   }
   function endSplit() {
@@ -153,10 +182,10 @@ export default function PaymentBox({
     const first = rows.find(rowComplete);
     setMode('single');
     if (first) {
-      setSingle({ methodId: first.methodId, detailId: first.detailId });
-      onPatch({ payments: [{ methodId: first.methodId, detailId: first.detailId || null }] });
+      setSingle({ methodId: first.methodId, detailId: first.detailId, operationNumber: first.operationNumber ?? '' });
+      onPatch({ payments: [withOp({ methodId: first.methodId, detailId: first.detailId || null }, first.operationNumber)] });
     } else {
-      setSingle({ methodId: '', detailId: '' });
+      setSingle({ methodId: '', detailId: '', operationNumber: '' });
     }
   }
   const setRow = (i, change) => setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...change } : r)));
@@ -245,6 +274,7 @@ export default function PaymentBox({
                       </select>
                     </label>
                   )}
+                  <OperationInput method={methodById.get(single.methodId)} value={single.operationNumber} disabled={payDisabled} onChange={(v) => setSingle((s) => ({ ...s, operationNumber: v }))} onCommit={commitSingleOp} />
                   <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={startSplit}>Dividir pago</button>
                 </>
               ) : (
@@ -255,6 +285,7 @@ export default function PaymentBox({
                     <div key={i} className={styles.splitRow}>
                       <MethodSelect methods={methods} row={r} disabled={payDisabled} onChange={(change) => setRow(i, change)} />
                       <input className="input input-sm num" inputMode="decimal" aria-label="Monto" placeholder="Monto" value={r.amount} disabled={payDisabled} onChange={(e) => setRow(i, { amount: e.target.value })} />
+                      <OperationInput small method={methodById.get(r.methodId)} value={r.operationNumber} disabled={payDisabled} onChange={(v) => setRow(i, { operationNumber: v })} />
                       {r.methodId === creditMethod.id
                         ? <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title="Lo que falta, hasta el saldo disponible">Completar con saldo</button>
                         : <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title="Completar con lo que falta">Resto</button>}
@@ -266,7 +297,7 @@ export default function PaymentBox({
                   </p>
                   <Notice kind="error">{splitError}</Notice>
                   <div className={styles.rowActions}>
-                    <button type="button" className="btn btn-secondary btn-sm" disabled={payDisabled || rows.length >= 4} onClick={() => setRows((prev) => [...prev, { methodId: '', detailId: '', amount: '' }])}>Agregar medio</button>
+                    <button type="button" className="btn btn-secondary btn-sm" disabled={payDisabled || rows.length >= 4} onClick={() => setRows((prev) => [...prev, { methodId: '', detailId: '', amount: '', operationNumber: '' }])}>Agregar medio</button>
                     <button type="button" className="btn btn-primary btn-sm" disabled={payDisabled} onClick={applySplit}>Aplicar pago dividido</button>
                     <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={endSplit}>Pago simple</button>
                   </div>
