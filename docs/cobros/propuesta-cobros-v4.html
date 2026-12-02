@@ -183,8 +183,23 @@ footer{font-size:13px;color:var(--mut);border-top:1px solid var(--line)}
     </tbody></table>
     Caja Interna Belgrano queda en $0: entraron 10, salieron 5 al gasto y 5 a la Caja Interna central. Con factura es igual, en el diario CB Caja Belgrano y con el retiro a Caja Mayorista Pesos.</div>
   <p class="small mut">A definir: si algún gasto va a un diario propio en vez de la caja.</p>
-  <h3>Cómo se hace en Odoo, sin pasar por Recibos pendientes</h3>
-  <p>En cada caja de local se agrega <b>una vez</b> un método de cobro "POS verificado", cuya cuenta es la de la propia caja. El POS registra el pago con ese método: la factura queda pagada y el pago queda conciliado en el acto, directo en la caja. Lo configura administración en Odoo (Contabilidad → Diarios → la caja → Pagos entrantes); no hace falta ningún módulo nuevo.</p>
+  <h3 id="pos-directo">Cómo se hace en Odoo: la línea "POS directo"</h3>
+  <p>Cada caja de Odoo tiene, en la pestaña <b>Pagos entrantes</b>, métodos de cobro, y cada método dice a qué cuenta va la plata. <b>Manual</b> (el que existe) manda a <i>Recibos pendientes</i>: es dejar la plata en una bandeja de entrada que alguien después pasa a la caja. <b>POS directo</b> (el que se agrega) manda a <i>la cuenta de la propia caja</i>: es meterla directo en el cajón. El POS busca en cada caja el método cuya cuenta es la de la caja y, si está, usa ese. "Manual" no se toca.</p>
+  <div class="ent"><b>Ejemplo · BL-0009, venta sin factura de $3.742,50 en Belgrano.</b> Hoy, con "Manual" (pago CIB/2026/01117):
+    <table><tbody><tr><td>1.1.1.02.002 Recibos pendientes</td><td class="n">3.742,50</td><td></td></tr><tr><td>1.1.3.01.010 Deudores por ventas</td><td></td><td class="n">3.742,50</td></tr></tbody></table>
+    La factura queda pagada, pero la plata no está en la caja: alguien tiene que conciliarla a mano en Conciliación bancaria. Con "POS directo":
+    <table><tbody><tr><td>1.1.1.01.002.1 Caja Interna Belgrano</td><td class="n">3.742,50</td><td></td></tr><tr><td>1.1.3.01.010 Deudores por ventas</td><td></td><td class="n">3.742,50</td></tr></tbody></table>
+    Entra directo a la caja; no queda nada para conciliar.</div>
+  <p><b>Cómo se carga, una vez por caja:</b> Contabilidad → Configuración → Diarios → la caja → pestaña <b>Pagos entrantes</b> → Agregar una línea: método <b>Manual</b>, nombre <b>POS directo</b>, cuenta de recibos pendientes = <b>la cuenta de esa caja</b> → Guardar.</p>
+  <div class="scroll"><table class="stack"><thead><tr><th>Caja</th><th>Cuenta de la línea POS directo</th></tr></thead><tbody>
+    <tr><td>CLL Caja Las Lomas</td><td>1.1.1.01.0011 Caja Las lomas</td></tr>
+    <tr><td>CLLOM Caja Interna Las Lomas de San Isidro</td><td>1.1.1.01.002 Caja Interna Las Lomas de San Isidro</td></tr>
+    <tr><td>CB Caja Belgrano</td><td>1.1.1.01.0013 Caja Belgrano</td></tr>
+    <tr><td>CIB Caja Interna Belgrano</td><td>1.1.1.01.002.1 Caja Interna Belgrano</td></tr>
+    <tr><td>CA Caja Alcorta</td><td>1.1.1.01.0019 Caja Alcorta</td></tr>
+    <tr><td>ALC1 Caja Interna Alcorta</td><td>1.1.1.01.0020 Caja Interna Alcorta</td></tr>
+  </tbody></table></div>
+  <p><b>Cómo se comprueba:</b> después de una venta de prueba en efectivo, el asiento del pago tiene que decir la caja, no Recibos pendientes. Si al contar el cierre falta plata, la diferencia va como faltante (etapa 2).</p>
 </div></section>
 
 <section class="sec" id="mp"><div class="n">3</div><div>

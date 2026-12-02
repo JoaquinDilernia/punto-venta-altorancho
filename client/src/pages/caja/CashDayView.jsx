@@ -146,7 +146,9 @@ export default function CashDayView({ config, scope, onChanged }) {
   const [countedCash, setCountedCash] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const [notes, setNotes] = useState('');
-  const [movement, setMovement] = useState({ type: 'gasto', concept: '', amount: '', usdAmount: '', rate: '', direction: 'a_interna', box: '' });
+  const [movement, setMovement] = useState({ type: 'gasto', concept: '', amount: '', usdAmount: '', rate: '', direction: 'a_interna', box: '', category: '' });
+  // Tipos de gasto (cada uno con su cuenta en Odoo): lista cerrada de la configuración.
+  const categories = config?.settings?.expenseCategories ?? [];
   const [voidId, setVoidId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [closed, setClosed] = useState(null); // resumen de la caja recién cerrada
@@ -206,7 +208,9 @@ export default function CashDayView({ config, scope, onChanged }) {
     const { type, concept } = movement;
     const body = { type, concept: concept.trim() };
     if (OUTFLOWS.includes(type) && !BOXES[movement.box]) { setNotice({ kind: 'error', text: 'Elegí de qué caja sale la plata: con factura o sin factura.' }); return; }
-    if (type === 'gasto' && !body.concept) { setNotice({ kind: 'error', text: 'Escribí en qué se gastó (ej. comida, librería).' }); return; }
+    if (type === 'gasto' && categories.length && !categories.some((c) => c.id === movement.category)) { setNotice({ kind: 'error', text: 'Elegí el tipo de gasto.' }); return; }
+    if (type === 'gasto' && !categories.length && !body.concept) { setNotice({ kind: 'error', text: 'Escribí en qué se gastó (ej. comida, librería).' }); return; }
+    if (type === 'gasto' && categories.length) body.category = movement.category;
     if (type === 'ingreso_usd') {
       const dollars = parseMoney(movement.usdAmount);
       const rate = parseMoney(movement.rate);
@@ -222,7 +226,7 @@ export default function CashDayView({ config, scope, onChanged }) {
       if (OUTFLOWS.includes(type)) body.box = movement.box;
     }
     const ok = await run(() => api('/cash/movements', { method: 'POST', body: { ...body, ...withScope } }), `${TYPE_LABELS[type]} registrado.`);
-    if (ok) setMovement((m) => ({ ...m, concept: '', amount: '', usdAmount: '', rate: '', box: '' }));
+    if (ok) setMovement((m) => ({ ...m, concept: '', amount: '', usdAmount: '', rate: '', box: '', category: '' }));
   }
 
   async function voidMovement(m) {
@@ -322,7 +326,16 @@ export default function CashDayView({ config, scope, onChanged }) {
                   ))}
                 </div>
               )}
-              {movement.type === 'gasto' && (
+              {movement.type === 'gasto' && categories.length > 0 && (
+                <div className={styles.segmented} role="radiogroup" aria-label="Tipo de gasto">
+                  {categories.map((c) => (
+                    <button key={c.id} type="button" role="radio" aria-checked={movement.category === c.id} className={movement.category === c.id ? styles.segmentOn : ''} onClick={() => setMovement((m) => ({ ...m, category: c.id }))}>
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {movement.type === 'gasto' && !categories.length && (
                 <div className={styles.rowActions}>
                   {EXPENSE_SHORTCUTS.map((c) => (
                     <button key={c} type="button" className={`btn btn-sm ${movement.concept === c ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMovement((m) => ({ ...m, concept: c }))}>{c}</button>
@@ -331,7 +344,7 @@ export default function CashDayView({ config, scope, onChanged }) {
               )}
               <div className={styles.inlineForm}>
                 <label className="field">
-                  <span className="field-label">{movement.type === 'gasto' ? 'Concepto' : 'Detalle (opcional)'}</span>
+                  <span className="field-label">{movement.type === 'gasto' && !categories.length ? 'Concepto' : 'Detalle (opcional)'}</span>
                   <input className="input" maxLength={120} value={movement.concept} onChange={(e) => setMovement((m) => ({ ...m, concept: e.target.value }))} />
                 </label>
                 {movement.type === 'ingreso_usd' ? (

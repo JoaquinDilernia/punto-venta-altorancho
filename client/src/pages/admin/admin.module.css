@@ -88,3 +88,6 @@
   .check { min-height: 32px; }
   .filter { min-height: 28px; padding: 0 var(--s-3); }
 }
+/* Aprobar caja (cobros etapa 2): ocupa todo el ancho del detalle. */
+.approval { grid-column: 1 / -1; display: flex; flex-direction: column; gap: var(--s-3); padding-top: var(--s-3); border-top: 1px solid var(--line); }
+.approval select { max-width: 260px; }
