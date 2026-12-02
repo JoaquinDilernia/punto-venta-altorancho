@@ -53,7 +53,7 @@ export default function HistoryView({ config, scope, onOpen }) {
   const paymentText = (o) => (o.payments ?? []).map((p) => {
     const m = methodById.get(p.methodId);
     const d = m?.details?.find((x) => x.id === p.detailId);
-    return `${m?.label ?? p.methodId}${d ? ` ${d.label}` : ''}`;
+    return `${m?.label ?? p.methodId}${d ? ` ${d.label}` : ''}${p.operationNumber ? ` (op ${p.operationNumber})` : ''}`;
   }).join(' + ') || '—';
 
   const visible = useMemo(() => {
