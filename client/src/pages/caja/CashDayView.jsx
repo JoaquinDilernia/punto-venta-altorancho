@@ -11,6 +11,10 @@ const EXPENSE_SHORTCUTS = ['Comida', 'Librería', 'Limpieza', 'Transporte'];
 const TYPE_LABELS = { gasto: 'Gasto', retiro: 'Retiro', ingreso_usd: 'Dólares', traspaso: 'Entre cajas' };
 // Movimiento entre la caja con factura y la sin factura: no saca plata del cajón.
 const DIRECTIONS = { a_interna: 'Con factura → sin factura', a_fiscal: 'Sin factura → con factura' };
+// Gasto y retiro: el cajero elige de qué caja sale la plata.
+const BOXES = { fiscal: 'Caja con factura', internal: 'Caja sin factura' };
+const OUTFLOWS = ['gasto', 'retiro'];
+const boxText = (m) => (OUTFLOWS.includes(m.type) ? ` · ${BOXES[m.box] ?? 'Sin caja asignada'}` : '');
 const movementSign = (m) => (m.type === 'ingreso_usd' || m.type === 'traspaso' ? '' : '− ');
 const usd = (n) => `US$ ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(n ?? 0)}`;
 
@@ -76,13 +80,19 @@ function Summary({ summary, config }) {
       {summary.boxes && (
         <>
           <div className={styles.summarySub}>
-            <dt>Ventas en efectivo con factura <span className={styles.muted}>(± movimientos entre cajas)</span></dt>
+            <dt>Efectivo con factura <span className={styles.muted}>(ventas ± movimientos entre cajas − gastos − retiros)</span></dt>
             <dd className="num">{formatMoney(summary.boxes.fiscal)}</dd>
           </div>
           <div className={styles.summarySub}>
-            <dt>Ventas en efectivo sin factura <span className={styles.muted}>(± movimientos entre cajas)</span></dt>
+            <dt>Efectivo sin factura <span className={styles.muted}>(ventas ± movimientos entre cajas − gastos − retiros)</span></dt>
             <dd className="num">{formatMoney(summary.boxes.internal)}</dd>
           </div>
+          {summary.boxes.unassigned > 0 && (
+            <div className={styles.summarySub}>
+              <dt>Gastos y retiros sin caja asignada <span className={styles.muted}>(cargados antes de elegir caja)</span></dt>
+              <dd className="num">− {formatMoney(summary.boxes.unassigned)}</dd>
+            </div>
+          )}
         </>
       )}
       {summary.countedCash != null && (
@@ -105,7 +115,7 @@ function Movements({ movements, busy, voidId, onAskVoid, onVoid, onCancelVoid })
           <span className={styles.movementText}>
             {m.concept}
             <span className={styles.muted}>
-              {' '}· {formatTime(m.at)} · {m.by}
+              {boxText(m)} · {formatTime(m.at)} · {m.by}
               {m.type === 'ingreso_usd' ? ` · ${usd(m.usdAmount)} a ${formatMoney(m.rate)}` : ''}
               {m.voidedAt ? ` · anulado por ${m.voidedBy}` : ''}
             </span>
@@ -136,7 +146,7 @@ export default function CashDayView({ config, scope, onChanged }) {
   const [countedCash, setCountedCash] = useState('');
   const [confirmClose, setConfirmClose] = useState(false);
   const [notes, setNotes] = useState('');
-  const [movement, setMovement] = useState({ type: 'gasto', concept: '', amount: '', usdAmount: '', rate: '', direction: 'a_interna' });
+  const [movement, setMovement] = useState({ type: 'gasto', concept: '', amount: '', usdAmount: '', rate: '', direction: 'a_interna', box: '' });
   const [voidId, setVoidId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [closed, setClosed] = useState(null); // resumen de la caja recién cerrada
@@ -195,6 +205,7 @@ export default function CashDayView({ config, scope, onChanged }) {
     e.preventDefault();
     const { type, concept } = movement;
     const body = { type, concept: concept.trim() };
+    if (OUTFLOWS.includes(type) && !BOXES[movement.box]) { setNotice({ kind: 'error', text: 'Elegí de qué caja sale la plata: con factura o sin factura.' }); return; }
     if (type === 'gasto' && !body.concept) { setNotice({ kind: 'error', text: 'Escribí en qué se gastó (ej. comida, librería).' }); return; }
     if (type === 'ingreso_usd') {
       const dollars = parseMoney(movement.usdAmount);
@@ -208,9 +219,10 @@ export default function CashDayView({ config, scope, onChanged }) {
       if (!amount.ok || amount.value <= 0) { setNotice({ kind: 'error', text: type === 'traspaso' ? 'Escribí el monto que pasa de una caja a la otra.' : 'Escribí el monto que sale de la caja.' }); return; }
       body.amount = amount.value;
       if (type === 'traspaso') body.direction = movement.direction;
+      if (OUTFLOWS.includes(type)) body.box = movement.box;
     }
     const ok = await run(() => api('/cash/movements', { method: 'POST', body: { ...body, ...withScope } }), `${TYPE_LABELS[type]} registrado.`);
-    if (ok) setMovement((m) => ({ ...m, concept: '', amount: '', usdAmount: '', rate: '' }));
+    if (ok) setMovement((m) => ({ ...m, concept: '', amount: '', usdAmount: '', rate: '', box: '' }));
   }
 
   async function voidMovement(m) {
@@ -297,6 +309,15 @@ export default function CashDayView({ config, scope, onChanged }) {
                   {Object.entries(DIRECTIONS).map(([value, label]) => (
                     <button key={value} type="button" role="radio" aria-checked={movement.direction === value} className={movement.direction === value ? styles.segmentOn : ''} onClick={() => setMovement((m) => ({ ...m, direction: value }))}>
                       {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {OUTFLOWS.includes(movement.type) && (
+                <div className={styles.segmented} role="radiogroup" aria-label="De qué caja sale la plata">
+                  {Object.entries(BOXES).map(([value, label]) => (
+                    <button key={value} type="button" role="radio" aria-checked={movement.box === value} className={movement.box === value ? styles.segmentOn : ''} onClick={() => setMovement((m) => ({ ...m, box: value }))}>
+                      Sale de: {label}
                     </button>
                   ))}
                 </div>
