@@ -232,6 +232,7 @@ footer{font-size:13px;color:var(--mut);border-top:1px solid var(--line)}
       <tr><td><b>Seña o pedido</b></td><td>El cobro se verifica igual que una venta; queda contra la factura del pedido.</td></tr>
       <tr><td><b>Saldo a favor</b></td><td>No es cobro: ya está en Odoo como nota de crédito. No pasa por la verificación.</td></tr>
       <tr><td><b>Devolución con reintegro</b></td><td>Si se devuelve plata, sale de la caja del día como egreso, contra la nota de crédito.</td></tr>
+      <tr><td><b>Cambio de una compra sin factura que se paga con factura</b> (ej. tarjeta)</td><td>NC interna por lo que vuelve, factura por lo nuevo con la NC aplicada, y la diferencia con tarjeta. Como la plata de la compra original está en la caja sin factura, el POS registra solo un <b>movimiento de caja sin factura a caja con factura</b> por el monto de la NC. Aprobado por administración el 02/12.</td></tr>
       <tr><td><b>Venta anulada</b> después de cobrar</td><td>El cobro no se aprueba: se marca anulado con su nota de crédito, y si fue MP, con la devolución en MP.</td></tr>
       <tr><td><b>Dólares</b></td><td>Va a la caja USD del local, con la cotización cargada en la venta.</td></tr>
       <tr><td><b>Cobro de MP sin venta</b></td><td>Se muestra en rojo en el local: puede ser una venta no cargada en el POS.</td></tr>
