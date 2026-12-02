@@ -4,13 +4,14 @@ import { formatDateTime } from '../../lib/format.js';
 import { Chip, EmptyState, Notice } from '../../components/ui.jsx';
 import { useApiData } from './adminParts.jsx';
 import styles from './admin.module.css';
+import CashApproval, { approvalStatus } from './CashApproval.jsx';
 
 const TYPE_LABELS = { gasto: 'Gasto', retiro: 'Retiro', ingreso_usd: 'Dólares', traspaso: 'Entre cajas' };
 const BOXES = { fiscal: 'Caja con factura', internal: 'Caja sin factura' };
 const boxText = (m) => (m.type === 'gasto' || m.type === 'retiro' ? ` · ${BOXES[m.box] ?? 'Sin caja asignada'}` : '');
 const usd = (n) => `US$ ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(n ?? 0)}`;
 
-function Detail({ session, methodName }) {
+function Detail({ session, methodName, onDone }) {
   const summary = session.summary;
   const movements = session.movements ?? [];
   return (
@@ -56,6 +57,7 @@ function Detail({ session, methodName }) {
           ))}
         </div>
       </div>
+      <CashApproval session={session} onDone={onDone} />
     </div>
   );
 }
@@ -91,7 +93,7 @@ export default function CashSessionsView() {
           <table className={`${styles.table} ${styles.clickable}`}>
             <thead>
               <tr>
-                <th>Local</th><th>Apertura</th><th>Cierre</th><th>Abrió / cerró</th><th className={styles.right}>Fondo</th>
+                <th>Local</th><th>Estado</th><th>Apertura</th><th>Cierre</th><th>Abrió / cerró</th><th className={styles.right}>Fondo</th>
                 <th className={styles.right}>Esperado</th><th className={styles.right}>Contado</th><th className={styles.right}>Diferencia</th><th>Notas</th>
               </tr>
             </thead>
@@ -103,8 +105,9 @@ export default function CashSessionsView() {
                   <Fragment key={s.id}>
                     <tr tabIndex={0} aria-expanded={open} onClick={() => setOpenId(open ? null : s.id)} onKeyDown={(e) => { if (e.key === 'Enter') setOpenId(open ? null : s.id); }}>
                       <td><strong>{localName(s.localId)}</strong></td>
+                      <td><Chip tone={approvalStatus(s).tone}>{approvalStatus(s).label}</Chip></td>
                       <td className="num">{formatDateTime(s.openedAt)}</td>
-                      <td className="num">{s.status === 'cerrada' ? formatDateTime(s.closedAt) : <Chip tone="pending">Abierta</Chip>}</td>
+                      <td className="num">{s.status === 'cerrada' ? formatDateTime(s.closedAt) : '—'}</td>
                       <td>{s.openedBy}{s.closedBy ? ` / ${s.closedBy}` : ''}</td>
                       <td className={`${styles.right} num`}>{formatMoney(s.openingCash)}</td>
                       <td className={`${styles.right} num`}>{s.summary ? formatMoney(s.summary.expectedCash) : '—'}</td>
@@ -112,7 +115,7 @@ export default function CashSessionsView() {
                       <td className={`${styles.right} num ${diff == null ? '' : diff === 0 ? styles.diffOk : styles.diffBad}`}>{diff == null ? '—' : formatMoney(diff)}</td>
                       <td className={styles.wrapCell}>{s.notes || '—'}</td>
                     </tr>
-                    {open && <tr><td colSpan={9} style={{ padding: 0 }}><Detail session={s} methodName={methodName} /></td></tr>}
+                    {open && <tr><td colSpan={10} style={{ padding: 0 }}><Detail session={s} methodName={methodName} onDone={sessions.reload} /></td></tr>}
                   </Fragment>
                 );
               })}
