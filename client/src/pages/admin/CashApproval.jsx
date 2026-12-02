@@ -94,6 +94,9 @@ export default function CashApproval({ session, onDone }) {
   const needBox = active.filter((m) => !m.box);
   const needCategory = active.filter((m) => m.type === 'gasto' && !known.has(m.category));
   const diff = preview?.summary?.difference ?? 0;
+  // Cierre por caja (desde el 02/12): cada caja con su diferencia y su envío a administración.
+  const perBox = Boolean(session.countedByBox);
+  const byBox = preview?.summary?.byBox;
 
   async function approve() {
     setBusy(true);
@@ -139,7 +142,29 @@ export default function CashApproval({ session, onDone }) {
         </div>
       )}
 
-      {diff !== 0 && (
+      {perBox && byBox && (
+        <div className={styles.kv}>
+          {Object.entries(BOXES).map(([box, label]) => {
+            const b = byBox[box];
+            return (
+              <div key={box}>
+                <span><strong>{label}</strong>: tenía que haber {formatMoney(b.expected)}, contaron {formatMoney(b.counted)}, mandan a administración {formatMoney(b.sent)}, queda de fondo {formatMoney(b.remaining)}</span>
+                <span className="num">{b.difference === 0 ? 'Sin diferencia' : `${b.difference < 0 ? 'Faltante' : 'Sobrante'} ${formatMoney(Math.abs(b.difference))}`}</span>
+              </div>
+            );
+          })}
+          {Object.values(byBox).some((b) => b.difference > 0) && (
+            <div>
+              <label>
+                <input type="checkbox" checked={decisions.registerSurplus} onChange={(e) => set({ registerSurplus: e.target.checked })} /> El sobrante es real: registrarlo como ganancia
+              </label>
+              {!decisions.registerSurplus && <span className={styles.muted}>Si no, no se registra y queda para revisar.</span>}
+            </div>
+          )}
+        </div>
+      )}
+
+      {!perBox && diff !== 0 && (
         <div className={styles.kv}>
           <div>
             <span><strong>{diff < 0 ? 'Faltante' : 'Sobrante'} de {formatMoney(Math.abs(diff))}</strong>{diff < 0 ? ' → Pérdida por diferencia de efectivo' : ''}</span>
