@@ -7,6 +7,9 @@ import styles from './admin.module.css';
 
 const pickingName = (o) => (Array.isArray(o.warehouse_id) ? `${o.warehouse_id[1]} · ${o.name}` : o.name);
 
+// Fecha AAAA-MM-DD que existe (lo mismo que valida el backend).
+const validDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+
 function toForm(s) {
   return {
     rolonWarehouseId: s.rolon?.warehouseId ?? null,
@@ -30,6 +33,9 @@ function toForm(s) {
     returnSearchDays: String(s.returnSearchDays ?? 90),
     returnWindowDays: String(s.returnWindowDays ?? 30),
     creditOdooPaymentName: s.creditOdooPaymentName ?? '',
+    webWindowDays: String(s.webReturns?.windowBusinessDays ?? 30),
+    webHolidays: [...(s.webReturns?.holidays ?? [])].sort(),
+    webDestinations: (s.webReturns?.destinations ?? []).map((d) => ({ ...d, label: d.label ?? '' })),
   };
 }
 
@@ -40,10 +46,26 @@ export default function SettingsView() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
+  const [newHoliday, setNewHoliday] = useState('');
 
   useEffect(() => { if (settings.data) setForm(toForm(settings.data)); }, [settings.data]);
   const set = (key) => (value) => { setSaved(''); setForm((f) => ({ ...f, [key]: value })); };
   const opts = options.data;
+  const locationName = (id) => opts?.locations?.find((l) => l.id === id)?.complete_name ?? null;
+
+  function addHoliday() {
+    const day = newHoliday.trim();
+    if (!validDay(day)) { setError('Elegí una fecha válida para el feriado'); return; }
+    setError('');
+    setSaved('');
+    setForm((f) => ({ ...f, webHolidays: [...new Set([...f.webHolidays, day])].sort() }));
+    setNewHoliday('');
+  }
+  const removeHoliday = (day) => { setSaved(''); setForm((f) => ({ ...f, webHolidays: f.webHolidays.filter((h) => h !== day) })); };
+  const setDestinationLabel = (id, label) => {
+    setSaved('');
+    setForm((f) => ({ ...f, webDestinations: f.webDestinations.map((d) => (d.id === id ? { ...d, label } : d)) }));
+  };
 
   async function save(e) {
     e.preventDefault();
@@ -87,8 +109,20 @@ export default function SettingsView() {
       setError('El plazo de devolución tiene que ser un número entero de días entre 1 y 3650');
       return;
     }
+    const webDays = Number(form.webWindowDays.trim());
+    if (!(Number.isInteger(webDays) && webDays >= 1 && webDays <= 365)) {
+      setSaving(false);
+      setError('El plazo de cambios web tiene que ser un número entero de días hábiles entre 1 y 365');
+      return;
+    }
+    if (form.webDestinations.some((d) => !d.label.trim())) {
+      setSaving(false);
+      setError('Cada destino de cambios web necesita un nombre');
+      return;
+    }
     try {
-      // Se manda el documento entero: el backend lo reemplaza.
+      // Se manda el documento entero: el backend lo reemplaza. De cambios web van
+      // solo los campos de esta pantalla; el backend conserva el resto.
       const result = await api('/admin/settings', {
         method: 'PUT',
         body: {
@@ -111,6 +145,11 @@ export default function SettingsView() {
           returnSearchDays: searchDays,
           returnWindowDays: windowDays,
           creditOdooPaymentName: form.creditOdooPaymentName.trim() || null,
+          webReturns: {
+            windowBusinessDays: webDays,
+            holidays: form.webHolidays,
+            destinations: form.webDestinations.map((d) => ({ ...d, label: d.label.trim() })),
+          },
         },
       });
       setForm(toForm(result));
@@ -207,6 +246,53 @@ export default function SettingsView() {
               <span className={styles.hint}>El nombre exacto del medio de pago (payment.method) en Odoo.</span>
             </label>
           </div>
+
+          <h2 className={styles.cardTitle}>Cambios web</h2>
+          <div className={styles.grid2}>
+            <label className="field">
+              <span className="field-label">Plazo de cambios web (días hábiles) *</span>
+              <input className="input num" inputMode="numeric" value={form.webWindowDays} onChange={(e) => set('webWindowDays')(e.target.value)} />
+              <span className={styles.hint}>Desde la fecha del pedido. No cuentan sábados, domingos ni los feriados de abajo. Fuera de plazo se marca, no se bloquea.</span>
+            </label>
+            <span />
+            <div className={`field ${styles.span2}`}>
+              <span className="field-label">Feriados</span>
+              <div className={styles.rowActions}>
+                <input className="input" type="date" aria-label="Fecha del feriado" value={newHoliday} onChange={(e) => setNewHoliday(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addHoliday(); } }} style={{ width: 'auto' }} />
+                <button type="button" className="btn btn-secondary btn-sm" onClick={addHoliday} disabled={!newHoliday}>Agregar</button>
+              </div>
+              {form.webHolidays.length === 0
+                ? <span className={styles.hint}>Sin feriados cargados.</span>
+                : (
+                  <div className={styles.kv}>
+                    {form.webHolidays.map((day) => (
+                      <div key={day}>
+                        <span className="num">{day.split('-').reverse().join('/')}</span>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => removeHoliday(day)} aria-label={`Quitar el feriado ${day}`}>Quitar</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+            </div>
+          </div>
+          {form.webDestinations.length > 0 && (
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead><tr><th>Destino</th><th>Nombre</th><th>Ubicación en Odoo</th></tr></thead>
+                <tbody>
+                  {form.webDestinations.map((d) => (
+                    <tr key={d.id}>
+                      <td>{d.id}</td>
+                      <td><input className="input" aria-label={`Nombre del destino ${d.id}`} value={d.label} onChange={(e) => setDestinationLabel(d.id, e.target.value)} /></td>
+                      <td className={styles.muted}>{d.locationId ?? 'Sin ubicación'}{locationName(d.locationId) ? ` · ${locationName(d.locationId)}` : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className={styles.hint}>Adónde vuelve el stock de un cambio web. La ubicación de cada destino no se cambia desde acá.</p>
 
           <div><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Guardando…' : 'Guardar ajustes'}</button></div>
           <Notice kind="error">{error}</Notice>
