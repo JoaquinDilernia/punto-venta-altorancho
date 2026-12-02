@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cobros y conciliación desde el POS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap">
+<style>
+/* VOICE: documento de trabajo para administración; conclusión primero, cada decisión con dueño.
+   IDEA: un horario de andén: cada cobro es un tren que sale de la venta y llega a su caja; nada queda en el andén.
+   PICTURE: el circuito en tres vías (efectivo, Mercado Pago posnet, transferencia), de la venta a Odoo conciliado.
+   COLOUR and TYPE: blanco, negro, rojo señal #e4002b y un gris; Archivo ancho 800 para títulos y números.
+   LAYOUT: borde izquierdo estricto, numerales grandes colgando en la columna izquierda, filete grueso arriba. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--mut:light-dark(#5e5e5e,#a3a3a3);--line:light-dark(#d9d9d9,#2c2c2c);--soft:light-dark(#f3f3f3,#181818);--red:light-dark(#e4002b,#ff4d6a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,system-ui,sans-serif;font-variation-settings:"wdth" 100;overflow-x:clip}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}html{scroll-padding-top:72px}
+h1,h2,.num{font-variation-settings:"wdth" 112;font-weight:800;letter-spacing:-.01em}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;margin:0;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;margin:0 0 14px;text-wrap:balance}
+h3{font-size:17px;margin:22px 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+ul,ol{margin:0 0 12px;padding-left:1.2em;max-width:72ch}li{margin:4px 0}
+.mut{color:var(--mut)}.small{font-size:14px}
+.top{border-top:10px solid var(--ink)}
+.meta{font-size:14px;color:var(--mut);margin-bottom:18px}
+.lead{font-size:19px;max-width:62ch;margin-top:16px}
+nav.scroll{display:flex;gap:6px 18px;flex-wrap:nowrap;border-block:1px solid var(--line);padding:10px max(5vw,16px);font-size:14px;white-space:nowrap}
+nav a{color:var(--ink);text-decoration:none;flex:none}nav a:hover{color:var(--red)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--bg);z-index:2}}
+/* cifras */
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:0;margin-top:28px;border-top:3px solid var(--ink)}
+.fg{padding:14px 18px 6px 0}.fg .num{font-size:clamp(34px,4.4vw,48px);line-height:1}.fg .num.r{color:var(--red)}
+.fg p{font-size:14px;color:var(--mut);margin:6px 0 0}
+/* circuito */
+.track{margin-top:30px;border:2px solid var(--ink)}
+.th{display:grid;grid-template-columns:minmax(0,150px) repeat(4,minmax(0,1fr));background:var(--ink);color:var(--bg);font-size:13px;font-weight:700}
+.th div{padding:8px 10px}
+.lane{display:grid;grid-template-columns:minmax(0,150px) repeat(4,minmax(0,1fr));border-top:1px solid var(--line)}
+.lane>div{padding:12px 10px;position:relative}
+.lane .who{font-weight:800;font-variation-settings:"wdth" 112;font-size:17px;line-height:1.15}
+.lane .who span{display:block;font-weight:400;font-size:13px;color:var(--mut);font-variation-settings:"wdth" 100}
+.st{border-left:3px solid var(--ink);padding-left:10px;font-size:14.5px;line-height:1.4}
+.st b{display:block;font-size:15px}
+.st.end{border-color:var(--red)}
+.lane>div:not(:first-child):not(:last-child)::after{content:"";position:absolute;right:-6px;top:22px;border:6px solid transparent;border-left:7px solid var(--line)}
+@media(max-width:760px){.th{display:none}.lane{grid-template-columns:1fr;padding-bottom:8px}.lane>div{padding:6px 12px}.lane>div::after{display:none}.lane .who{padding-top:14px}}
+/* secciones con numeral colgado */
+.sec{display:grid;grid-template-columns:minmax(0,120px) minmax(0,1fr);gap:0 28px;border-top:3px solid var(--ink);padding-top:18px;margin-top:44px}
+.sec>.n{font-size:clamp(44px,6vw,76px);line-height:.9;font-weight:800;font-variation-settings:"wdth" 125;color:var(--red)}
+@media(max-width:600px){.sec{grid-template-columns:1fr}.sec>.n{font-size:40px;margin-bottom:6px}}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 16px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:600;border-bottom:2px solid var(--ink)}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ent{background:var(--soft);padding:12px 14px;font-size:14.5px;margin:8px 0 14px;border-left:3px solid var(--ink)}
+.ent table{margin:4px 0 0;font-size:14px}.ent td,.ent th{padding:4px 8px;border-color:transparent}.ent th{border-bottom:1px solid var(--line)}
+.warn{border-left:3px solid var(--red);padding:10px 14px;background:var(--soft);margin:10px 0 16px;max-width:78ch}
+.warn b{color:var(--red)}
+.tag{display:inline-block;font-size:12.5px;font-weight:700;padding:2px 8px;border:1.5px solid var(--ink);white-space:nowrap}
+.tag.r{border-color:var(--red);color:var(--red)}
+.qs{counter-reset:q;list-style:none;padding:0;max-width:none}
+.qs li{counter-increment:q;display:grid;grid-template-columns:42px minmax(0,1fr);gap:0 12px;padding:12px 0;border-bottom:1px solid var(--line);margin:0}
+.qs li::before{content:counter(q);font-weight:800;font-size:24px;line-height:1;font-variation-settings:"wdth" 112}
+.qs li b{display:block}
+.qs li .rec{display:block;font-size:14px;color:var(--mut);margin-top:4px}
+.stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:0;border-top:2px solid var(--ink)}
+.stg{padding:14px 18px 14px 0;border-bottom:1px solid var(--line)}
+.stg .num{font-size:30px;line-height:1}
+.stg ul{font-size:14.5px;padding-left:1.1em}
+footer{font-size:13px;color:var(--mut);border-top:1px solid var(--line)}
+@media(prefers-reduced-motion:no-preference){.lane{animation:in .5s ease-out both}.lane:nth-of-type(3){animation-delay:.08s}.lane:nth-of-type(4){animation-delay:.16s}.lane:nth-of-type(5){animation-delay:.24s}@keyframes in{from{opacity:0;transform:translateX(-10px)}}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+
+<header class="band top"><div class="wrap">
+  <div class="meta">Alto Rancho · POS de locales · propuesta de cobros v4 · 02/12/2026 · amplía la opción 3 de la v3 (17/11)</div>
+  <h1>Cada cobro de los locales se verifica una vez en el POS y llega a Odoo ya conciliado</h1>
+  <p class="lead">Los cobros de los locales dejan de pasar por "Recibos pendientes". Administración tilda el efectivo en el cierre de caja. Mercado Pago se cruza solo por API con lo que vendió cada local. Al aprobar, el POS paga la factura en Odoo contra la caja o el extracto que corresponde. Odoo no queda con nada pendiente de los locales.</p>
+
+  <div class="figs">
+    <div class="fg"><div class="num">956</div><p>líneas abiertas hoy en <b>1.1.1.02.002 Recibos pendientes</b> (todos los canales): Pagonube 358, Mercado Pago 344, Caja Interna 213.</p></div>
+    <div class="fg"><div class="num">476</div><p>líneas del extracto de Mercado Pago sin conciliar desde el 1/11 (incluye comisiones y retenciones que carga Nancy).</p></div>
+    <div class="fg"><div class="num r">2</div><p>cobros que ya mandó nuestro POS, el 02/12 (BL-0008 y BL-0009), y que ya están en Recibos pendientes. Recién empieza: es el momento de cambiarlo.</p></div>
+  </div>
+
+  <div class="track" aria-label="Circuito de un cobro, de la venta a Odoo">
+    <div class="th"><div>Medio</div><div>1 · Venta en el local</div><div>2 · Qué se verifica</div><div>3 · Administración en el POS</div><div>4 · Qué queda en Odoo</div></div>
+    <div class="lane">
+      <div class="who">Efectivo<span>con y sin factura</span></div>
+      <div class="st"><b>Factura o venta interna</b>El cobro queda en la caja del POS, no en Odoo.</div>
+      <div class="st"><b>Cierre de caja</b>El cajero cuenta. El POS conoce el fondo, los cobros, los gastos y el retiro.</div>
+      <div class="st"><b>Aprobar caja</b>Tilda cobro por cobro, corrige y aprueba.</div>
+      <div class="st end"><b>Caja del local</b>Factura pagada. Gasto, retiro y faltante ya contabilizados.</div>
+    </div>
+    <div class="lane">
+      <div class="who">MP posnet<span>tarjeta y QR</span></div>
+      <div class="st"><b>Factura</b>El cajero carga el n° de operación del ticket, o lo manda el posnet integrado.</div>
+      <div class="st"><b>API de Mercado Pago</b>Cobros del posnet de ese local: monto, hora, n° de operación.</div>
+      <div class="st"><b>Cruce automático</b>Ve lo que coincide, lo que falta y lo que sobra. Aprueba.</div>
+      <div class="st end"><b>Extracto MP conciliado</b>La línea "Cobro n°" queda conciliada con la factura.</div>
+    </div>
+    <div class="lane">
+      <div class="who">MP transferencia<span>alias o CVU</span></div>
+      <div class="st"><b>Factura</b>N° de operación obligatorio, del comprobante del cliente.</div>
+      <div class="st"><b>API de Mercado Pago</b>Transferencias recibidas: monto, hora y CUIT del que paga.</div>
+      <div class="st"><b>Cruce por número</b>Sin número, el POS propone candidatos por monto y hora.</div>
+      <div class="st end"><b>Extracto MP conciliado</b>Igual que posnet.</div>
+    </div>
+  </div>
+  <p class="small mut" style="margin-top:8px">Comisiones, retenciones y cobros de otros canales (web, Pagonube, mayorista) no pasan por el POS: siguen como hoy en Odoo.</p>
+</div></header>
+
+<nav class="scroll" aria-label="Secciones">
+  <a href="#hoy">Hoy</a><a href="#efectivo">Efectivo</a><a href="#mp">Mercado Pago</a><a href="#pantallas">Pantallas</a><a href="#casos">Casos especiales</a><a href="#ejemplo">El ejemplo de hoy</a><a href="#etapas">Etapas</a><a href="#variante">Cancelar al facturar</a><a href="#decidir">Para decidir</a>
+</nav>
+
+<main class="band" style="padding-top:0"><div class="wrap">
+
+<section class="sec" id="hoy"><div class="n">1</div><div>
+  <h2>Hoy el cobro entra a Odoo antes de que alguien lo verifique, y queda colgado</h2>
+  <p>Cuando se vende, el POS usa "Registrar pago" de Odoo. La factura queda "en proceso de pago" y la plata va a <b>Recibos pendientes</b>, no a la caja. Para que llegue a la caja, alguien de administración tiene que emparejarla a mano con una línea del extracto de esa caja o del de Mercado Pago.</p>
+  <div class="warn"><b>El riesgo, visto hoy en Caja Interna Belgrano.</b> Todas las cajas y Mercado Pago mandan los cobros a la misma cuenta de Recibos pendientes. Por eso Odoo ofreció emparejar <code>PMPAGO/2026/43869</code>, un cobro con <b>tarjeta</b> de $4.990 que fue a Mercado Pago, con el <b>retiro</b> "CIERRE EFECTIVO" de −$580.000 de la caja interna. Desde el POS eso no puede pasar: cada cobro sabe de qué local, de qué día y de qué medio es.</div>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th></th><th>Hoy</th><th>Con la propuesta</th></tr></thead>
+    <tbody>
+      <tr><td><b>En la venta</b></td><td>Factura + pago en Odoo (a Recibos pendientes)</td><td>Solo factura. El cobro queda en el POS hasta verificarlo</td></tr>
+      <tr><td><b>Dónde se verifica</b></td><td>Conciliación bancaria de Odoo, buscando entre cientos de líneas</td><td>En el POS, por local y día, con el cobro al lado de su venta</td></tr>
+      <tr><td><b>Efectivo</b></td><td>Los cierres quedan en Cuenta transitoria sin conciliar</td><td>Al aprobar la caja: cobros a la caja del local; retiro a la caja central</td></tr>
+      <tr><td><b>Mercado Pago</b></td><td>Se empareja a mano cada "Cobro n°" con su factura</td><td>El POS cruza solo por API y concilia la línea del extracto</td></tr>
+      <tr><td><b>Lo pendiente</b></td><td>Mezclado en una cuenta con todos los canales</td><td>Lista por local y día, con antigüedad; un día cierra cuando no queda nada</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="sec" id="efectivo"><div class="n">2</div><div>
+  <h2>Efectivo: se aprueba la caja del día y Odoo recibe todo junto</h2>
+  <p>El cajero cierra la caja como hoy. Administración abre la caja de cada local y día, ve cada cobro con su venta (BL-0009, cliente, hora y monto), lo tilda o corrige, revisa gastos y retiro, y aprueba. Recién ahí el POS escribe en Odoo.</p>
+  <h3>Qué manda el POS al aprobar</h3>
+  <div class="ent">Cobro de una venta (con factura → Caja Belgrano; sin factura → Caja Interna Belgrano)
+    <table><thead><tr><th>Cuenta</th><th class="n">Debe</th><th class="n">Haber</th></tr></thead><tbody>
+    <tr><td>Caja Interna Belgrano</td><td class="n">3.742,50</td><td></td></tr>
+    <tr><td>Deudores por ventas (contra VINBE/2026/00001)</td><td></td><td class="n">3.742,50</td></tr></tbody></table></div>
+  <div class="ent">Retiro del día (sin factura → Caja Interna; con factura → Caja Mayorista Pesos)
+    <table><tbody><tr><td>Caja Interna</td><td class="n">580.000</td><td></td></tr><tr><td>Caja Interna Belgrano</td><td></td><td class="n">580.000</td></tr></tbody></table></div>
+  <ul>
+    <li><b>Gastos:</b> a su cuenta, elegida de una lista cerrada del POS (librería 5.3.1.01.120, almacén 5.2.1.01.140, mantenimiento y limpieza 5.1.2.01.120, más las que se definan).</li>
+    <li><b>Faltante:</b> a "Pérdida por diferencia de efectivo". <b>Sobrante:</b> no se registra; se marca para revisar, porque suele ser una venta o un gasto mal cargado. En 30 días Odoo registró 47 sobrantes en las cajas internas.</li>
+    <li><b>Movimientos entre cajas del local</b> (con y sin factura): ya se cargan en el POS desde el 17/11 y se mandan con la caja aprobada.</li>
+  </ul>
+  <h3 id="diarios">Diario y cuentas de cada operación</h3>
+  <p>Cada operación de caja tiene definido de antemano en qué diario de Odoo se registra y contra qué cuentas, así nadie elige a mano. Los diarios y cuentas son los de Odoo hoy (consultados el 02/12). En el POS quedan configurables en Admin, por local y por operación.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Operación</th><th>Diario</th><th>Debe</th><th>Haber</th><th>Cuándo</th></tr></thead>
+    <tbody>
+      <tr><td><b>Cobro en efectivo con factura</b></td><td>Caja del local: CLL Caja Las Lomas (54) · CB Caja Belgrano (67) · CA Caja Alcorta (79)</td><td>Caja del local (1.1.1.01.0011 · 0013 · 0019)</td><td>Deudores por ventas, contra la factura</td><td>Al confirmar la factura</td></tr>
+      <tr><td><b>Cobro en efectivo sin factura</b></td><td>Caja interna del local: CLLOM (33) · CIB (66) · ALC1 (80)</td><td>Caja interna del local (1.1.1.01.002 · 002.1 · 0020)</td><td>Deudores por ventas, contra la venta interna</td><td>Al confirmar la venta</td></tr>
+      <tr><td><b>Cobro con Mercado Pago</b> (tarjeta, QR, transferencia)</td><td>MPAGO Mercado Pago (35)</td><td>Recibos pendientes, hasta conciliar con la línea "Cobro n°" del extracto (1.1.1.02.015 Mercado Pago)</td><td>Deudores por ventas</td><td>Al confirmar; se concilia al llegar el extracto</td></tr>
+      <tr><td><b>Gasto del local</b></td><td>La caja que el cajero elige al sacar la plata: con factura o sin factura</td><td>Cuenta del gasto, de la lista cerrada: 5.3.1.01.120 Artículos de librería · 5.2.1.01.140 Gastos de almacén · 5.1.2.01.120 Mantenimiento y limpieza…</td><td>Esa caja</td><td>Al aprobar la caja</td></tr>
+      <tr><td><b>Retiro diario sin factura</b></td><td>Caja interna del local → CAIN Caja Interna (52)</td><td>1.1.1.01.0010 Caja Interna</td><td>Caja interna del local</td><td>Al aprobar la caja</td></tr>
+      <tr><td><b>Retiro diario con factura</b></td><td>Caja del local → EFEPE Caja Mayorista Pesos (44)</td><td>1.1.1.01.001 Caja Mayorista</td><td>Caja del local</td><td>Al aprobar la caja</td></tr>
+      <tr><td><b>Faltante</b></td><td>La caja que dio de menos</td><td>999000000001 Pérdida por diferencia de efectivo</td><td>Esa caja</td><td>Al aprobar la caja</td></tr>
+      <tr><td><b>Sobrante</b></td><td>— (no se registra solo)</td><td colspan="2">Se marca para revisar. Si administración confirma que es real: 999000000002 Ganancia por diferencia de efectivo</td><td>Al aprobar, solo con confirmación</td></tr>
+      <tr><td><b>Movimiento entre cajas del local</b> (con ↔ sin factura)</td><td>La caja de origen</td><td>Caja de destino</td><td>Caja de origen</td><td>Al aprobar la caja</td></tr>
+      <tr><td><b>Reintegro de una devolución en efectivo</b></td><td>La caja de donde sale la plata</td><td>Deudores por ventas, contra la nota de crédito</td><td>Esa caja</td><td>Al confirmar la devolución</td></tr>
+    </tbody>
+  </table></div>
+  <p>En la caja, <b>cada vez que se saca plata</b> (gasto, retiro o reintegro), el cajero elige de qué caja sale: con factura o sin factura. De eso depende el diario de Odoo y el efectivo esperado de cada caja en el cierre.</p>
+  <p><b>Regla (definida con administración el 02/12):</b> todo lo que sale de una caja se registra en el <b>diario de esa caja</b>. Si la plata es de la caja interna del local, el gasto y el retiro van en el diario de la caja interna del local.</p>
+  <div class="ent"><b>Ejemplo · Belgrano, sin factura.</b> Entran $10 en efectivo, se gastan $5 en librería y se retira el resto.
+    <table><thead><tr><th>Diario CIB · Caja Interna Belgrano</th><th class="n">Debe</th><th class="n">Haber</th></tr></thead><tbody>
+    <tr><td>Cobro · 1.1.1.01.002.1 Caja Interna Belgrano</td><td class="n">10</td><td></td></tr>
+    <tr><td>Cobro · Deudores por ventas (contra la venta interna)</td><td></td><td class="n">10</td></tr>
+    <tr><td>Gasto · 5.3.1.01.120 Artículos de librería</td><td class="n">5</td><td></td></tr>
+    <tr><td>Gasto · 1.1.1.01.002.1 Caja Interna Belgrano</td><td></td><td class="n">5</td></tr>
+    <tr><td>Retiro · 1.1.1.01.0010 Caja Interna (central)</td><td class="n">5</td><td></td></tr>
+    <tr><td>Retiro · 1.1.1.01.002.1 Caja Interna Belgrano</td><td></td><td class="n">5</td></tr>
+    </tbody></table>
+    Caja Interna Belgrano queda en $0: entraron 10, salieron 5 al gasto y 5 a la Caja Interna central. Con factura es igual, en el diario CB Caja Belgrano y con el retiro a Caja Mayorista Pesos.</div>
+  <p class="small mut">A definir: si algún gasto va a un diario propio en vez de la caja.</p>
+  <h3>Cómo se hace en Odoo, sin pasar por Recibos pendientes</h3>
+  <p>En cada caja de local se agrega <b>una vez</b> un método de cobro "POS verificado", cuya cuenta es la de la propia caja. El POS registra el pago con ese método: la factura queda pagada y el pago queda conciliado en el acto, directo en la caja. Lo configura administración en Odoo (Contabilidad → Diarios → la caja → Pagos entrantes); no hace falta ningún módulo nuevo.</p>
+</div></section>
+
+<section class="sec" id="mp"><div class="n">3</div><div>
+  <h2>Mercado Pago: la integración hace el cruce y el POS concilia lo que ya está en Odoo</h2>
+  <p>El backend del POS ya está conectado a la API de la cuenta ALTORANCHO.COM (la revisamos el 17/11). Cada cobro trae el número de operación, el local y el posnet, el monto, la hora, el neto, la comisión y las retenciones. Ese número es el mismo que aparece en el extracto de Odoo como <code>Cobro 188985161099</code>.</p>
+  <h3>Cómo se cruza cada medio</h3>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Medio</th><th>Dato que trae MP</th><th>Regla de cruce</th><th>Si no coincide</th></tr></thead>
+    <tbody>
+      <tr><td><b>Posnet tarjeta</b></td><td>store_id y pos_id del local, monto, hora</td><td>Mismo local + mismo monto + hora cercana; el n° de operación confirma</td><td>Rojo: cobro del POS sin movimiento, o movimiento del posnet sin venta</td></tr>
+      <tr><td><b>Posnet QR</b></td><td>Igual que tarjeta (tipo INSTORE)</td><td>Igual que tarjeta</td><td>Igual</td></tr>
+      <tr><td><b>Transferencia</b></td><td>Monto, hora, CUIT del que paga. Sin local ni referencia</td><td>N° de operación exacto</td><td>Candidatos por monto ± hora; administración elige</td></tr>
+      <tr><td><b>Posnet integrado</b> (opcional)</td><td>Referencia de la venta (BL-0008) en el cobro</td><td>Exacto, sin cargar nada a mano</td><td>No debería pasar</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>Posnet integrado:</b> Mercado Pago permite que el POS mande el monto al posnet (Point) con la referencia de la venta, para que el cajero no tipee el monto ni el número. Requiere pasar los posnets a modo integrado. Es la mejora más grande para los cajeros, pero no hace falta para arrancar.</p>
+  <h3>De dónde salen los movimientos en Odoo</h3>
+  <p>La cuenta de Mercado Pago es una sola para web, mayorista y locales, y Nancy importa el extracto completo todos los días. Para no duplicar plata, el POS <b>no crea</b> movimientos de Mercado Pago: busca la línea "Cobro n°" que ya se importó y la concilia con la factura de la venta.</p>
+  <div class="ent">Al aprobar Mercado Pago (línea del extracto ya importada)
+    <table><tbody><tr><td>Mercado Pago (línea "Cobro n°" del extracto)</td><td class="n">4.990</td><td></td></tr><tr><td>Deudores por ventas (contra FA-B 00011-00008377)</td><td></td><td class="n">4.990</td></tr></tbody></table></div>
+  <ul>
+    <li><b>Si el extracto todavía no se importó</b>, el cobro queda "verificado en MP, esperando extracto" y se concilia solo cuando aparece la línea.</li>
+    <li><b>Más adelante (opción B):</b> el POS trae los movimientos directo de la API con su comisión y retenciones, y se deja de importar a mano la parte de los locales. Hay que definir cómo quedan los otros canales.</li>
+    <li>Lo que hay que probar antes (etapa 3): conciliar por API una línea del extracto en Odoo 16 Enterprise.</li>
+  </ul>
+</div></section>
+
+<section class="sec" id="pantallas"><div class="n">4</div><div>
+  <h2>Tres pantallas nuevas en Admin</h2>
+  <h3>Cajas del día</h3>
+  <p>Una fila por local y día, con los cuatro medios: cobrado, verificado y pendiente. Estados: <span class="tag">Abierta</span> <span class="tag">Efectivo para verificar</span> <span class="tag">MP para verificar</span> <span class="tag r">Con diferencias</span> <span class="tag">Cerrado</span>.</p>
+  <h3>Caja de un local</h3>
+  <p>Efectivo: cada cobro, gasto, retiro y movimiento entre cajas, con su tilde y un campo para corregir el monto; abajo, el esperado, el contado, la diferencia y "Aprobar caja". Mercado Pago: los cobros del POS al lado de los movimientos de la API, ya cruzados; en rojo lo que no coincide; "Aprobar".</p>
+  <h3>Pendientes</h3>
+  <p>Todo lo cobrado y todavía no verificado, por antigüedad: hoy, ayer, más de 3 días. Es la lista que hoy no existe y que reemplaza a buscar en Recibos pendientes.</p>
+  <p class="small mut">Cada aprobación queda registrada: quién aprobó, cuándo, qué se corrigió y con qué motivo.</p>
+</div></section>
+
+<section class="sec" id="casos"><div class="n">5</div><div>
+  <h2>Casos especiales, resueltos de antemano</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Caso</th><th>Cómo se trata</th></tr></thead>
+    <tbody>
+      <tr><td><b>Pago mixto</b> (efectivo + tarjeta)</td><td>Cada parte se verifica en su medio. La factura queda pagada cuando se aprueban las dos.</td></tr>
+      <tr><td><b>Seña o pedido</b></td><td>El cobro se verifica igual que una venta; queda contra la factura del pedido.</td></tr>
+      <tr><td><b>Saldo a favor</b></td><td>No es cobro: ya está en Odoo como nota de crédito. No pasa por la verificación.</td></tr>
+      <tr><td><b>Devolución con reintegro</b></td><td>Si se devuelve plata, sale de la caja del día como egreso, contra la nota de crédito.</td></tr>
+      <tr><td><b>Venta anulada</b> después de cobrar</td><td>El cobro no se aprueba: se marca anulado con su nota de crédito, y si fue MP, con la devolución en MP.</td></tr>
+      <tr><td><b>Dólares</b></td><td>Va a la caja USD del local, con la cotización cargada en la venta.</td></tr>
+      <tr><td><b>Cobro de MP sin venta</b></td><td>Se muestra en rojo en el local: puede ser una venta no cargada en el POS.</td></tr>
+      <tr><td><b>POS de Odoo en paralelo</b></td><td>Mientras convivan, los cierres del POS de Odoo (POS/04626…) siguen como hoy. Este esquema cubre lo que se vende con nuestro POS.</td></tr>
+    </tbody>
+  </table></div>
+</div></section>
+
+<section class="sec" id="ejemplo"><div class="n">6</div><div>
+  <h2>El ejemplo de hoy, con el esquema nuevo</h2>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th>Venta</th><th>Factura</th><th>Medio</th><th>Hoy en Odoo</th><th>Con la propuesta</th></tr></thead>
+    <tbody>
+      <tr><td>BL-0008</td><td>FA-B 00011-00008377</td><td>Tarjeta crédito</td><td>PMPAGO/2026/43869 en Recibos pendientes</td><td>Aparece en "MP para verificar"; la API lo cruza con el posnet de Belgrano y se concilia con su línea "Cobro n°"</td></tr>
+      <tr><td>BL-0009</td><td>VINBE/2026/00001 (sin factura)</td><td>Efectivo</td><td>CIB/2026/01117 en Recibos pendientes</td><td>Aparece en la caja del 02/12 de Belgrano; al aprobarla, va directo a Caja Interna Belgrano</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>Mientras tanto:</b> BL-0008 se empareja solo con la línea "Cobro …" de $4.990 del extracto de Mercado Pago, nunca con el cierre de efectivo. BL-0009 puede esperar a la etapa 2, o cargarse a mano como ingreso en Caja Interna Belgrano.</p>
+</div></section>
+
+<section class="sec" id="etapas"><div class="n">7</div><div>
+  <h2>Etapas</h2>
+  <div class="stages">
+    <div class="stg"><div class="num">1</div><h3>Ordenar los cobros</h3><ul><li>Medios "MP posnet" y "MP transferencia"</li><li>N° de operación en caja (obligatorio en transferencia)</li><li>En la venta, solo factura</li><li>Lista "Pendientes"</li></ul></div>
+    <div class="stg"><div class="num">2</div><h3>Efectivo desde el POS</h3><ul><li>Método "POS verificado" en cada caja (Odoo)</li><li>Cajas del día y Aprobar caja</li><li>Cobros, gastos, retiro, faltante y movimientos entre cajas a Odoo</li></ul></div>
+    <div class="stg"><div class="num">3</div><h3>Mercado Pago desde el POS</h3><ul><li>Prueba: conciliar una línea del extracto por API</li><li>Cruce automático por API y aprobación</li><li>Espera del extracto si no se importó</li></ul></div>
+    <div class="stg"><div class="num">4</div><h3>Después</h3><ul><li>Posnet integrado (sin tipear monto ni número)</li><li>Movimientos, comisiones y retenciones de los locales directo de la API</li></ul></div>
+  </div>
+</div></section>
+
+<section class="sec" id="variante"><div class="n">8</div><div>
+  <h2>Variante: cancelar la cuenta corriente al confirmar la factura</h2>
+  <p>Es posible y tiene sentido: la factura nace pagada y Deudores por ventas nunca queda abierto por una venta del local. La verificación sigue existiendo, pero ya no bloquea el pago: corrige lo que no coincide.</p>
+  <div class="scroll"><table class="stack">
+    <thead><tr><th></th><th>Cancelar al aprobar (sección 2 y 3)</th><th>Cancelar al confirmar la factura</th></tr></thead>
+    <tbody>
+      <tr><td><b>Efectivo</b></td><td>Entra a la caja al aprobar el cierre</td><td>Entra a la caja del local en el momento, con el método "POS verificado". El cierre solo agrega gastos, retiro y faltante</td></tr>
+      <tr><td><b>Mercado Pago</b></td><td>Se paga la factura al conciliar con el extracto</td><td>Se paga en el momento a Recibos pendientes, marcado con la venta; el POS lo empareja solo con la línea "Cobro n°" cuando aparece</td></tr>
+      <tr><td><b>Factura</b></td><td>"No pagada" unas horas o un día</td><td>Pagada desde el primer momento</td></tr>
+      <tr><td><b>Si algo estaba mal cargado</b></td><td>Se corrige antes de que llegue a Odoo</td><td>Hay que revertir el pago en Odoo y volverlo a registrar (el POS lo hace, pero deja movimiento)</td></tr>
+      <tr><td><b>Lo pendiente</b></td><td>Deudores por ventas, por venta</td><td>Efectivo: nada, solo la diferencia del cierre. MP: Recibos pendientes, solo hasta que llega el extracto</td></tr>
+    </tbody>
+  </table></div>
+  <p><b>Recomendación:</b> para el efectivo, cancelar al confirmar la factura, directo a la caja del local: es simple, la factura queda pagada y un error se ve igual como diferencia en el cierre. Para Mercado Pago, también se puede cancelar al confirmar, siempre que el POS empareje solo esos recibos con el extracto. Así no vuelven a acumularse a mano como hoy.</p>
+</div></section>
+
+<section class="sec" id="decidir"><div class="n">9</div><div>
+  <h2>Para decidir con administración</h2>
+  <ol class="qs">
+    <li><b>¿Quién aprueba las cajas y Mercado Pago?</b><span class="rec">Propuesta: usuarios de administración con un permiso nuevo "Aprobar cajas" en el POS.</span></li>
+    <li><b>¿Para cuándo se aprueba?</b><span class="rec">Propuesta: el efectivo, el mismo día o a primera hora del siguiente; Mercado Pago, al día siguiente.</span></li>
+    <li><b>¿A facturación le sirve que la factura figure "no pagada" hasta que se verifica?</b><span class="rec">Son horas en efectivo y un día en Mercado Pago.</span></li>
+    <li><b>Lista cerrada de gastos del local</b><span class="rec">Arrancar con librería, almacén y mantenimiento y limpieza. ¿Cuáles más? Cada uno con su cuenta y, si hace falta, su diario.</span></li>
+    <li><b>Diario de cada operación</b><span class="rec">Resuelto el 02/12: todo egreso se registra en el diario de la caja de donde sale (ver el ejemplo de Belgrano en la sección 2).</span></li>
+    <li><b>Transferencias: ¿el comprobante del cliente trae el n° de Mercado Pago?</b><span class="rec">Probarlo con algunas transferencias reales en el local. Si no lo trae, se cruza por monto y hora.</span></li>
+    <li><b>¿Diferencia tolerada?</b><span class="rec">Propuesta: $0. Toda diferencia se ve y se aprueba con motivo.</span></li>
+    <li><b>¿Pasamos los posnets a modo integrado?</b><span class="rec">Es lo que más trabajo le saca al cajero. Puede esperar a la etapa 4.</span></li>
+    <li><b>BL-0008 y BL-0009: ¿fueron compras reales o de prueba?</b><span class="rec">Si fueron de prueba, se anulan. Si no, se tratan como dice la sección 6.</span></li>
+  </ol>
+</div></section>
+
+</div></main>
+<footer class="band"><div class="wrap">Datos de Odoo y Mercado Pago consultados en modo lectura el 17/11 y el 02/12/2026; no se modificó nada. La versión anterior (v3, 17/11) es la base de esta.</div></footer>
+</body>
+</html>
