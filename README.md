@@ -37,11 +37,11 @@ abiertos a la vez en pestañas distintas.
 ## Despliegue
 
 Producción: `https://puntoventa.altorancho.com`, backend en
-`https://reportes-altorancho-production.up.railway.app`.
+`https://reportes-production-db592274.up.railway.app`.
 
 ```bash
 cd client
-VITE_API_URL=https://reportes-altorancho-production.up.railway.app npm run build
+VITE_API_URL=https://reportes-production-db592274.up.railway.app npm run build
 ```
 
 Verificar que `client/dist/assets/*.js` exista después del build (Dropbox a
