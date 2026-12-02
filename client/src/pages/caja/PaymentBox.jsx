@@ -12,7 +12,7 @@ const CASH_ONLY_METHOD = 'efectivo';
 
 const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.amount ?? null, withOp ? p.operationNumber ?? null : null]));
 // N° de operación de Mercado Pago: solo dígitos (el servidor también lo limpia).
-const opDigits = (s) => String(s ?? '').replace(/D/g, '') || null;
+const opDigits = (s) => String(s ?? '').replace(/\D/g, '') || null;
 const withOp = (p, raw) => { const op = opDigits(raw); return op ? { ...p, operationNumber: op } : p; };
 
 function OperationInput({ method, value, onChange, onCommit, disabled, small = false }) {
