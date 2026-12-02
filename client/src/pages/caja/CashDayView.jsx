@@ -16,6 +16,9 @@ const BOXES = { fiscal: 'Caja con factura', internal: 'Caja sin factura' };
 const OUTFLOWS = ['gasto', 'retiro'];
 const boxText = (m) => (OUTFLOWS.includes(m.type) ? ` · ${BOXES[m.box] ?? 'Sin caja asignada'}` : '');
 const movementSign = (m) => (m.type === 'ingreso_usd' || m.type === 'traspaso' ? '' : '− ');
+const BOX_ORDER = ['fiscal', 'internal'];
+// Fondo automático: lo que quedó en cada caja en el último cierre (contado − enviado).
+const carryOf = (last) => (last?.countedByBox ? Object.fromEntries(BOX_ORDER.map((b) => [b, round2((last.countedByBox[b] ?? 0) - (last.sentByBox?.[b] ?? 0))])) : null);
 const usd = (n) => `US$ ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(n ?? 0)}`;
 
 function diffText(diff) {
@@ -77,16 +80,14 @@ function Summary({ summary, config }) {
         <dt>Efectivo que tiene que haber <span className={styles.muted}>(fondo + ventas en efectivo − reintegros en efectivo − gastos − retiros)</span></dt>
         <dd className="num">{formatMoney(summary.expectedCash)}</dd>
       </div>
-      {summary.boxes && (
+      {summary.byBox && (
         <>
-          <div className={styles.summarySub}>
-            <dt>Efectivo con factura <span className={styles.muted}>(ventas ± movimientos entre cajas − gastos − retiros)</span></dt>
-            <dd className="num">{formatMoney(summary.boxes.fiscal)}</dd>
-          </div>
-          <div className={styles.summarySub}>
-            <dt>Efectivo sin factura <span className={styles.muted}>(ventas ± movimientos entre cajas − gastos − retiros)</span></dt>
-            <dd className="num">{formatMoney(summary.boxes.internal)}</dd>
-          </div>
+          {BOX_ORDER.map((box) => (
+            <div key={box} className={styles.summarySub}>
+              <dt>Tiene que haber en la {BOXES[box].toLowerCase()} <span className={styles.muted}>(fondo {formatMoney(summary.byBox[box].opening)} + ventas ± entre cajas − gastos − retiros)</span></dt>
+              <dd className="num">{formatMoney(summary.byBox[box].expected)}</dd>
+            </div>
+          ))}
           {summary.boxes.unassigned > 0 && (
             <div className={styles.summarySub}>
               <dt>Gastos y retiros sin caja asignada <span className={styles.muted}>(cargados antes de elegir caja)</span></dt>
@@ -142,8 +143,10 @@ export default function CashDayView({ config, scope, onChanged }) {
   const [current, setCurrent] = useState(null); // { session, summary, lastClosed }
   const [error, setError] = useState('');
   const [notice, setNotice] = useState({ kind: 'success', text: '' });
-  const [openingCash, setOpeningCash] = useState('');
-  const [countedCash, setCountedCash] = useState('');
+  const [opening, setOpening] = useState({ fiscal: '', internal: '' });
+  // Cierre por caja: lo contado y lo que se manda a administración de cada una.
+  const [counted, setCounted] = useState({ fiscal: '', internal: '' });
+  const [sent, setSent] = useState({ fiscal: '', internal: '' });
   const [confirmClose, setConfirmClose] = useState(false);
   const [notes, setNotes] = useState('');
   const [movement, setMovement] = useState({ type: 'gasto', concept: '', amount: '', usdAmount: '', rate: '', direction: 'a_interna', box: '', category: '' });
@@ -193,11 +196,20 @@ export default function CashDayView({ config, scope, onChanged }) {
 
   async function openCash(e) {
     e.preventDefault();
-    const amount = parseMoney(openingCash);
-    if (!amount.ok) { setNotice({ kind: 'error', text: 'Escribí el fondo inicial en pesos (puede ser 0), por ejemplo 20.000' }); return; }
-    const ok = await run(() => api('/cash/open', { method: 'POST', body: { openingCash: amount.value, ...withScope } }), `Caja abierta con ${formatMoney(amount.value)} de fondo. Ya se pueden confirmar ventas.`);
+    const carry = carryOf(current?.lastClosed);
+    const body = { ...withScope };
+    let total;
+    if (carry) total = round2(carry.fiscal + carry.internal);
+    else {
+      const f = parseMoney(opening.fiscal);
+      const i = parseMoney(opening.internal);
+      if (!f.ok || !i.ok) { setNotice({ kind: 'error', text: 'Escribí el fondo de cada caja en pesos (puede ser 0), por ejemplo 20.000' }); return; }
+      body.openingByBox = { fiscal: f.value, internal: i.value };
+      total = round2(f.value + i.value);
+    }
+    const ok = await run(() => api('/cash/open', { method: 'POST', body }), `Caja abierta con ${formatMoney(total)} de fondo. Ya se pueden confirmar ventas.`);
     if (!ok) return;
-    setOpeningCash('');
+    setOpening({ fiscal: '', internal: '' });
     setClosed(null);
     notesDirty.current = false;
     onChanged?.();
@@ -240,14 +252,14 @@ export default function CashDayView({ config, scope, onChanged }) {
   }
 
   async function closeCash() {
-    const counted = parseMoney(countedCash);
-    if (!counted.ok) { setNotice({ kind: 'error', text: 'Contá el efectivo de la caja y escribí el monto.' }); setConfirmClose(false); return; }
+    if (!closeForm.ready) { setNotice({ kind: 'error', text: closeForm.problem }); setConfirmClose(false); return; }
     // La observación viaja con el cierre aunque no se haya guardado aparte.
-    const result = await run(() => api('/cash/close', { method: 'POST', body: { countedCash: counted.value, notes, ...withScope } }));
+    const result = await run(() => api('/cash/close', { method: 'POST', body: { countedByBox: closeForm.counted, sentByBox: closeForm.sent, notes, ...withScope } }));
     setConfirmClose(false);
     if (!result || result === true) return;
     setClosed(result.summary ?? null);
-    setCountedCash('');
+    setCounted({ fiscal: '', internal: '' });
+    setSent({ fiscal: '', internal: '' });
     notesDirty.current = false;
     setNotes('');
     onChanged?.();
@@ -255,9 +267,20 @@ export default function CashDayView({ config, scope, onChanged }) {
 
   const session = current?.session;
   const summary = current?.summary;
-  const counted = parseMoney(countedCash);
-  const liveDiff = summary && counted.ok ? round2(counted.value - summary.expectedCash) : null;
   const lastClosed = current?.lastClosed;
+  const carry = carryOf(lastClosed);
+  // Cierre: cada caja con lo contado y lo que se manda (puede ser 0, no más que lo contado).
+  const closeForm = (() => {
+    const c = Object.fromEntries(BOX_ORDER.map((b) => [b, parseMoney(counted[b])]));
+    const e = Object.fromEntries(BOX_ORDER.map((b) => [b, parseMoney(sent[b])]));
+    const missing = BOX_ORDER.find((b) => !c[b].ok || !e[b].ok);
+    const over = BOX_ORDER.find((b) => c[b].ok && e[b].ok && e[b].value > c[b].value);
+    const problem = missing ? `Escribí lo contado y lo que se manda a administración de la ${BOXES[missing].toLowerCase()} (puede ser 0).` : over ? `No podés mandar más de lo que contaste en la ${BOXES[over].toLowerCase()}.` : '';
+    return {
+      ready: !problem, problem, parsed: c, parsedSent: e,
+      counted: Object.fromEntries(BOX_ORDER.map((b) => [b, c[b].value])), sent: Object.fromEntries(BOX_ORDER.map((b) => [b, e[b].value])),
+    };
+  })();
 
   return (
     <div className={`${styles.view} ${styles.cashView}`}>
@@ -269,7 +292,12 @@ export default function CashDayView({ config, scope, onChanged }) {
         <section className={styles.card}>
           <h2 className={styles.cardTitle}>Caja cerrada</h2>
           <p>Total vendido {formatMoney(closed.total)}.</p>
-          <p className={`num ${closed.difference === 0 ? styles.diffOk : styles.diffBad}`}>Diferencia de efectivo: {diffText(closed.difference)}</p>
+          {closed.byBox?.fiscal?.counted != null ? BOX_ORDER.map((box) => (
+            <p key={box} className="num">
+              {BOXES[box]}: <span className={closed.byBox[box].difference === 0 ? styles.diffOk : styles.diffBad}>diferencia {diffText(closed.byBox[box].difference)}</span>
+              {' '}· mandan {formatMoney(closed.byBox[box].sent)} · queda de fondo {formatMoney(closed.byBox[box].remaining)}
+            </p>
+          )) : <p className={`num ${closed.difference === 0 ? styles.diffOk : styles.diffBad}`}>Diferencia de efectivo: {diffText(closed.difference)}</p>}
         </section>
       )}
 
@@ -281,10 +309,14 @@ export default function CashDayView({ config, scope, onChanged }) {
             <p>Último cierre ({formatDateTime(lastClosed.closedAt)}): efectivo contado <strong className="num">{formatMoney(lastClosed.countedCash)}</strong>.</p>
           )}
           <form className={styles.inlineForm} onSubmit={openCash}>
-            <label className="field">
-              <span className="field-label">Fondo inicial en efectivo</span>
-              <input className="input num" inputMode="decimal" placeholder="Ej. 20.000" value={openingCash} onChange={(e) => setOpeningCash(e.target.value)} autoFocus />
-            </label>
+            {carry ? (
+              <p>Fondo de cada caja (lo que quedó en el último cierre): con factura <strong className="num">{formatMoney(carry.fiscal)}</strong> · sin factura <strong className="num">{formatMoney(carry.internal)}</strong>.</p>
+            ) : BOX_ORDER.map((box) => (
+              <label key={box} className="field">
+                <span className="field-label">Fondo de la {BOXES[box].toLowerCase()}</span>
+                <input className="input num" inputMode="decimal" placeholder="Ej. 20.000" value={opening[box]} onChange={(e) => setOpening((o) => ({ ...o, [box]: e.target.value }))} autoFocus={box === 'fiscal'} />
+              </label>
+            ))}
             <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>{busy ? 'Abriendo…' : 'Abrir caja'}</button>
           </form>
         </section>
@@ -378,16 +410,34 @@ export default function CashDayView({ config, scope, onChanged }) {
 
           <section className={styles.card}>
             <h2 className={styles.cardTitle}>Cerrar la caja</h2>
-            <label className="field">
-              <span className="field-label">Efectivo contado en la caja</span>
-              <input className="input num" inputMode="decimal" value={countedCash} placeholder={`Tendría que haber ${formatMoney(summary.expectedCash)}`} onChange={(e) => { setCountedCash(e.target.value); setConfirmClose(false); }} />
-            </label>
-            {liveDiff != null && <p className={`num ${liveDiff === 0 ? styles.diffOk : styles.diffBad}`}>Diferencia: {diffText(liveDiff)}</p>}
+            <p className={styles.muted}>Contá cada caja por separado y escribí cuánto mandás a administración de cada una. Lo que queda es el fondo de mañana.</p>
+            {BOX_ORDER.map((box) => {
+              const b = summary.byBox?.[box];
+              const c = closeForm.parsed[box];
+              const e = closeForm.parsedSent[box];
+              const diff = b && c.ok ? round2(c.value - b.expected) : null;
+              return (
+                <div key={box} className={styles.inlineForm}>
+                  <label className="field">
+                    <span className="field-label">Contado en la {BOXES[box].toLowerCase()}</span>
+                    <input className="input num" inputMode="decimal" value={counted[box]} placeholder={`Tendría que haber ${formatMoney(b?.expected ?? 0)}`} onChange={(ev) => { setCounted((x) => ({ ...x, [box]: ev.target.value })); setConfirmClose(false); }} />
+                  </label>
+                  <label className="field">
+                    <span className="field-label">Mandan a administración</span>
+                    <input className="input num" inputMode="decimal" value={sent[box]} placeholder="0" onChange={(ev) => { setSent((x) => ({ ...x, [box]: ev.target.value })); setConfirmClose(false); }} />
+                  </label>
+                  <p className="num">
+                    {diff != null && <span className={diff === 0 ? styles.diffOk : styles.diffBad}>Diferencia: {diffText(diff)}</span>}
+                    {c.ok && e.ok && <span className={styles.muted}> · Queda de fondo: {formatMoney(round2(c.value - e.value))}</span>}
+                  </p>
+                </div>
+              );
+            })}
             {!confirmClose ? (
-              <div><button type="button" className="btn btn-danger btn-lg" disabled={busy || !counted.ok} onClick={() => setConfirmClose(true)}>Cerrar caja</button></div>
+              <div><button type="button" className="btn btn-danger btn-lg" disabled={busy || !closeForm.ready} onClick={() => setConfirmClose(true)}>Cerrar caja</button></div>
             ) : (
               <div className={styles.confirmBox} role="alertdialog" aria-label="Cerrar la caja">
-                <p>¿Cerrar la caja con {formatMoney(counted.value)} en efectivo? Después no se pueden confirmar ventas hasta abrir una nueva.</p>
+                <p>¿Cerrar la caja? Con factura: contado {formatMoney(closeForm.counted.fiscal)}, mandan {formatMoney(closeForm.sent.fiscal)}. Sin factura: contado {formatMoney(closeForm.counted.internal)}, mandan {formatMoney(closeForm.sent.internal)}. Después no se pueden confirmar ventas hasta abrir una nueva.</p>
                 <div className={styles.rowActions}>
                   <button type="button" className="btn btn-secondary" onClick={() => setConfirmClose(false)}>No, volver</button>
                   <button type="button" className="btn btn-danger" disabled={busy} onClick={closeCash}>{busy ? 'Cerrando…' : 'Sí, cerrar caja'}</button>

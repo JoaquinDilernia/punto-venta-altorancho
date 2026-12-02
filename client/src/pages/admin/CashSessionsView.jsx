@@ -30,8 +30,20 @@ function Detail({ session, methodName, onDone }) {
             <div><span>Retiros</span><span className="num">− {formatMoney(summary.withdrawals)}</span></div>
             {summary.boxes && (
               <>
-                <div><span>Efectivo con factura</span><span className="num">{formatMoney(summary.boxes.fiscal)}</span></div>
-                <div><span>Efectivo sin factura</span><span className="num">{formatMoney(summary.boxes.internal)}</span></div>
+                {summary.byBox?.fiscal?.counted != null ? Object.entries(BOXES).map(([box, label]) => {
+                  const b = summary.byBox[box];
+                  return (
+                    <div key={box}>
+                      <span>{label}: fondo {formatMoney(b.opening)} · esperado {formatMoney(b.expected)} · contado {formatMoney(b.counted)} · mandan {formatMoney(b.sent)} · queda {formatMoney(b.remaining)}</span>
+                      <span className="num">{b.difference === 0 ? '—' : formatMoney(b.difference)}</span>
+                    </div>
+                  );
+                }) : (
+                  <>
+                    <div><span>Efectivo con factura</span><span className="num">{formatMoney(summary.boxes.fiscal)}</span></div>
+                    <div><span>Efectivo sin factura</span><span className="num">{formatMoney(summary.boxes.internal)}</span></div>
+                  </>
+                )}
                 {summary.boxes.unassigned > 0 && <div><span>Gastos y retiros sin caja asignada</span><span className="num">− {formatMoney(summary.boxes.unassigned)}</span></div>}
               </>
             )}
