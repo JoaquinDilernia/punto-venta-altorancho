@@ -76,6 +76,8 @@ export default function CashApproval({ session, onDone }) {
   useEffect(() => {
     if (session.status !== 'cerrada' || session.approval?.status === 'aprobada') return undefined;
     let alive = true;
+    // Al cambiar una decisión se espera la vista previa nueva: no se aprueba con la anterior.
+    setPreview(null);
     api(`/cash/sessions/${session.id}/preview`, { method: 'POST', body: { decisions } })
       .then((p) => { if (alive) { setPreview(p); setError(''); } })
       .catch((err) => { if (alive) setError(err.message); });
@@ -116,7 +118,7 @@ export default function CashApproval({ session, onDone }) {
     <div className={styles.approval}>
       <h3 className={styles.cardTitle}>Aprobar caja</h3>
       <p className={styles.muted}>Al aprobar, el POS registra en Odoo cada operación en el diario de la caja de la que sale la plata. Los cobros ya entraron a Odoo al confirmar cada venta.</p>
-      {session.approval?.status === 'error' && <Notice kind="error">La última vez falló: {session.approval.error}. Lo que ya se mandó no se repite al reintentar.</Notice>}
+      {session.approval?.status === 'error' && <Notice kind="error">La última vez falló: {session.approval.error}. Lo que ya se mandó no se repite al reintentar{Object.keys(session.approval.steps ?? {}).length ? ', y se sigue con las mismas decisiones' : ''}.</Notice>}
       <Notice kind="error">{error}</Notice>
 
       {(needBox.length > 0 || needCategory.length > 0) && (
