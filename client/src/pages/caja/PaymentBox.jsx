@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../../lib/api.js';
-import { formatMoney } from '../../lib/labels.js';
+import { api, getFxToday } from '../../lib/api.js';
+import { formatMoney, formatUsd, fxDay } from '../../lib/labels.js';
 import { round2 } from '../../lib/format.js';
 import { Notice } from '../../components/ui.jsx';
 import { moneyText, parseMoney } from './money.js';
@@ -9,9 +9,11 @@ import styles from './caja.module.css';
 
 const SPLIT_WARNING = 'Con pago dividido se aplica el menor descuento de los medios elegidos';
 const CONFIRM_NOUN = { venta: 'venta', cambio: 'cambio', devolucion: 'devolución' };
-const CASH_ONLY_METHOD = 'efectivo';
+const CASH_ONLY_METHODS = ['efectivo', 'efectivo_usd'];
+const NO_FX = 'No hay cotización del dólar de hoy';
 
-const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.amount ?? null, withOp ? p.operationNumber ?? null : null]));
+// Efectivo USD se compara por `usd`: los pesos (`amount`) los fija el servidor al confirmar.
+const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.usd != null ? null : p.amount ?? null, withOp ? p.operationNumber ?? null : null, p.usd ?? null]));
 // N° de operación de Mercado Pago: solo dígitos (el servidor también lo limpia).
 const opDigits = (s) => String(s ?? '').replace(/\D/g, '') || null;
 const withOp = (p, raw) => { const op = opDigits(raw); return op ? { ...p, operationNumber: op } : p; };
@@ -87,11 +89,15 @@ export default function PaymentBox({
     ...(withCredit ? [saldoMethod] : []),
   ];
   const methodById = new Map([...(config.paymentMethods ?? []).map((m) => [m.id, m]), [creditMethod.id, saldoMethod]]);
+  const isUsd = (id) => methodById.get(id)?.currency === 'USD';
 
   const [mode, setMode] = useState(saved.length > 1 ? 'split' : 'single');
   const [single, setSingle] = useState({ methodId: saved[0]?.methodId ?? '', detailId: saved[0]?.detailId ?? '', operationNumber: saved[0]?.operationNumber ?? '' });
+  // Dólares recibidos con Efectivo USD como único medio.
+  const [usdText, setUsdText] = useState(saved.length === 1 ? moneyText(saved[0].usd) : '');
+  // En las filas de Efectivo USD el monto se escribe en dólares.
   const [rows, setRows] = useState(() => (saved.length > 1
-    ? saved.map((p) => ({ methodId: p.methodId, detailId: p.detailId ?? '', amount: moneyText(p.amount), operationNumber: p.operationNumber ?? '' }))
+    ? saved.map((p) => ({ methodId: p.methodId, detailId: p.detailId ?? '', amount: moneyText(p.usd ?? p.amount), operationNumber: p.operationNumber ?? '' }))
     : []));
   const [splitError, setSplitError] = useState('');
   const [coupon, setCoupon] = useState('');
@@ -113,6 +119,27 @@ export default function PaymentBox({
   const disabled = busy || confirming;
   const invoicesOk = locale?.invoices !== false;
 
+  // Cotización del día: se pide al elegir un medio en dólares. Sin cotización no se confirma.
+  const usdWanted = mode === 'single' ? isUsd(single.methodId) : rows.some((r) => isUsd(r.methodId));
+  const [fx, setFx] = useState(null); // { date, rate, ... } | { error }
+  const fxRequest = useRef(null);
+  function loadFx() {
+    if (!fxRequest.current) {
+      fxRequest.current = getFxToday().then(
+        (r) => { setFx(r); return r; },
+        (err) => { fxRequest.current = null; setFx({ error: String(err.message ?? '').startsWith(NO_FX) ? err.message : NO_FX }); return null; },
+      );
+    }
+    return fxRequest.current;
+  }
+  useEffect(() => {
+    if (editable && usdWanted && !fx) loadFx();
+  }, [editable, usdWanted]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rate = fx?.rate ?? null;
+  // Tolerancia de centavos con dólares: un centavo de dólar en pesos.
+  const usdTol = rate ? round2(rate * 0.01) : 0;
+  const usdIn = parseMoney(usdText);
+
   // Un local que no factura no puede tener la factura pedida: se apaga una sola vez.
   const clearedInvoice = useRef(false);
   useEffect(() => {
@@ -128,12 +155,28 @@ export default function PaymentBox({
   const rowsPayload = () => {
     const parsed = rows.map((r) => ({ r, amount: parseMoney(r.amount) }));
     if (rows.length < 2 || parsed.some(({ r, amount }) => !rowComplete(r) || !amount.ok || amount.value <= 0)) return null;
-    return parsed.map(({ r, amount }) => withOp({ methodId: r.methodId, detailId: r.detailId || null, amount: round2(amount.value) }, r.operationNumber));
+    return parsed.map(({ r, amount }) => (isUsd(r.methodId)
+      ? { methodId: r.methodId, detailId: null, usd: round2(amount.value) }
+      : withOp({ methodId: r.methodId, detailId: r.detailId || null, amount: round2(amount.value) }, r.operationNumber)));
   };
+  const singlePayment = () => {
+    if (!rowComplete(single)) return null;
+    if (isUsd(single.methodId)) return usdIn.ok && usdIn.value > 0 ? { methodId: single.methodId, detailId: null, usd: round2(usdIn.value) } : null;
+    return withOp({ methodId: single.methodId, detailId: single.detailId || null, amount: null }, single.operationNumber);
+  };
+  // Pesos de un pago: los de Efectivo USD salen de la cotización.
+  const pesosOf = (p) => (p.usd != null ? round2(p.usd * rate) : p.amount);
 
-  const desired = mode === 'single'
-    ? (rowComplete(single) ? [withOp({ methodId: single.methodId, detailId: single.detailId || null, amount: null }, single.operationNumber)] : null)
-    : rowsPayload();
+  const singleUsd = mode === 'single' && isUsd(single.methodId);
+  const usdDue = rate ? round2(due / rate) : null;
+  const usdConverted = rate && usdIn.ok ? round2(usdIn.value * rate) : null;
+  // Con Efectivo USD como único medio: vuelto en pesos enteros, o lo que falta en dólares.
+  const usdChange = singleUsd && usdConverted != null && usdConverted > due ? Math.round(usdConverted - due) : 0;
+  const usdMissing = singleUsd && usdConverted != null && usdIn.value > 0 && usdConverted < due - usdTol
+    ? Math.ceil(Math.round(((due - usdConverted) / rate) * 1e4) / 100) / 100 : 0;
+
+  const singleDesired = singlePayment();
+  const desired = mode === 'single' ? (singleDesired ? [singleDesired] : null) : rowsPayload();
   const paymentBlockers = [];
   const creditConsumed = Boolean(order.creditAllocation?.length);
   // Con el saldo ya descontado el pago no se cambia (el servidor lo rechaza).
@@ -141,16 +184,25 @@ export default function PaymentBox({
   const saldoWanted = mode === 'single'
     ? (single.methodId === creditMethod.id ? due : 0)
     : rows.reduce((sum, r) => { const a = parseMoney(r.amount); return r.methodId === creditMethod.id && a.ok ? sum + a.value : sum; }, 0);
+  const splitDiff = mode === 'split' && desired && totals ? Math.abs(round2(due - desired.reduce((sum, d) => sum + pesosOf(d), 0))) : 0;
   if (editable && !noPayment) {
-    if (!desired) {
+    if (usdWanted && !rate) {
+      paymentBlockers.push(fx?.error ? NO_FX : 'Buscando la cotización del dólar…');
+    } else if (usdWanted && (exchange || hasGifts)) {
+      paymentBlockers.push('Una venta en dólares no admite gift card ni cambio');
+    } else if (!desired) {
       if (mode === 'split') paymentBlockers.push('Completá los medios y montos del pago dividido');
+      else if (singleUsd) paymentBlockers.push('Escribí los dólares recibidos');
       else paymentBlockers.push(single.methodId && needsDetail(single.methodId) ? 'Elegí las cuotas' : 'Elegí el medio de pago');
-    } else if (mode === 'split' && totals && Math.abs(round2(due - desired.reduce((sum, d) => sum + d.amount, 0))) >= 0.01) {
+    } else if (splitDiff >= 0.01 && splitDiff > (desired.some((d) => d.usd != null) ? usdTol : 0)) {
       paymentBlockers.push(`Los pagos tienen que sumar ${exchange ? 'lo que se cobra' : 'el total'} (${formatMoney(due)})`);
+    } else if (usdMissing > 0) {
+      paymentBlockers.push(`Faltan ${formatUsd(usdMissing)}`);
     } else if (!creditConsumed && credit && round2(saldoWanted) > available + 0.001) {
       paymentBlockers.push(`El saldo a favor alcanza para ${formatMoney(available)}: dividí el pago`);
     } else if (keyOf(desired) !== keyOf(saved)) {
       if (mode === 'split') paymentBlockers.push('Tocá "Aplicar pago dividido"');
+      else if (singleUsd) paymentBlockers.push(busy ? 'Se están guardando los dólares recibidos' : 'Tocá Enter en los dólares recibidos para guardarlos');
       else if (keyOf(desired, false) === keyOf(saved, false)) paymentBlockers.push(busy ? 'Se está guardando el n° de operación' : 'Tocá Enter en el n° de operación para guardarlo');
       else paymentBlockers.push(busy ? 'Se está guardando el medio de pago' : 'No se guardó el medio de pago: volvé a elegirlo');
     }
@@ -161,31 +213,44 @@ export default function PaymentBox({
   const confirmDisabled = disabled || !canConfirm || Boolean(previewError) || allBlockers.length > 0;
 
   // ---- Pago simple ----
-  function chooseMethod(m) {
+  async function chooseMethod(m) {
     setSingle({ methodId: m.id, detailId: '', operationNumber: '' });
+    if (m.currency === 'USD') {
+      // Se guarda ya con el total en dólares para que el desglose use su descuento;
+      // la caja después escribe lo que recibió.
+      setUsdText('');
+      const today = await loadFx();
+      if (today?.rate) onPatch({ payments: [{ methodId: m.id, detailId: null, usd: Math.max(0.01, round2(due / today.rate)) }] });
+      return;
+    }
     if (!m.details?.length) onPatch({ payments: [{ methodId: m.id, detailId: null }] });
   }
   function chooseDetail(detailId) {
     setSingle((s) => ({ ...s, detailId }));
     if (detailId) onPatch({ payments: [withOp({ methodId: single.methodId, detailId }, single.operationNumber)] });
   }
-  function commitSingleOp() {
-    if (!rowComplete(single)) return;
-    const payment = withOp({ methodId: single.methodId, detailId: single.detailId || null, amount: null }, single.operationNumber);
-    if (keyOf([payment]) !== keyOf(saved)) onPatch({ payments: [payment] });
+  // Guarda el n° de operación o los dólares recibidos (Enter o al salir del campo).
+  function commitSingle() {
+    const payment = singlePayment();
+    if (payment && keyOf([payment]) !== keyOf(saved)) onPatch({ payments: [payment] });
   }
 
   // ---- Pago dividido ----
   function startSplit() {
     setSplitError('');
-    setRows([{ ...single, amount: '' }, { methodId: '', detailId: '', amount: '', operationNumber: '' }]);
+    setRows([{ ...single, amount: isUsd(single.methodId) ? usdText : '' }, { methodId: '', detailId: '', amount: '', operationNumber: '' }]);
     setMode('split');
   }
   function endSplit() {
     setSplitError('');
     const first = rows.find(rowComplete);
     setMode('single');
-    if (first) {
+    if (first && isUsd(first.methodId)) {
+      setSingle({ methodId: first.methodId, detailId: '', operationNumber: '' });
+      setUsdText(first.amount);
+      const dollars = parseMoney(first.amount);
+      if (dollars.ok && dollars.value > 0) onPatch({ payments: [{ methodId: first.methodId, detailId: null, usd: round2(dollars.value) }] });
+    } else if (first) {
       setSingle({ methodId: first.methodId, detailId: first.detailId, operationNumber: first.operationNumber ?? '' });
       onPatch({ payments: [withOp({ methodId: first.methodId, detailId: first.detailId || null }, first.operationNumber)] });
     } else {
@@ -193,14 +258,26 @@ export default function PaymentBox({
     }
   }
   const setRow = (i, change) => setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...change } : r)));
-  const assigned = round2(rows.reduce((sum, r) => { const a = parseMoney(r.amount); return sum + (a.ok ? a.value : 0); }, 0));
+  // Al pasar de pesos a dólares (o al revés) el monto escrito ya no vale.
+  const changeRowMethod = (i, change) => setRow(i, 'methodId' in change && isUsd(change.methodId) !== isUsd(rows[i].methodId) ? { ...change, amount: '' } : change);
+  // Pesos de una fila: las de Efectivo USD, a la cotización del día.
+  const rowPesos = (r) => {
+    const a = parseMoney(r.amount);
+    if (!a.ok) return 0;
+    return isUsd(r.methodId) ? (rate ? round2(a.value * rate) : 0) : a.value;
+  };
+  const assigned = round2(rows.reduce((sum, r) => sum + rowPesos(r), 0));
   const rest = totals ? round2(due - assigned) : 0;
-  // "Resto": lo que falta; con saldo, hasta lo disponible.
+  const restOk = Math.abs(rest) <= (rows.some((r) => isUsd(r.methodId)) ? usdTol : 0);
+  // "Resto": lo que falta; con saldo, hasta lo disponible; en dólares, a la cotización.
   function fillRest(i) {
-    const others = rows.reduce((sum, r, idx) => { const a = idx === i ? { ok: false } : parseMoney(r.amount); return sum + (a.ok ? a.value : 0); }, 0);
+    const others = rows.reduce((sum, r, idx) => (idx === i ? sum : sum + rowPesos(r)), 0);
     let amount = Math.max(0, due - others);
     if (rows[i].methodId === creditMethod.id && credit) amount = Math.min(amount, available);
-    if (totals) setRow(i, { amount: moneyText(round2(amount)) });
+    if (!totals) return;
+    if (isUsd(rows[i].methodId)) {
+      if (rate) setRow(i, { amount: moneyText(round2(amount / rate)) });
+    } else setRow(i, { amount: moneyText(round2(amount)) });
   }
   async function applySplit() {
     const payload = rowsPayload();
@@ -227,7 +304,7 @@ export default function PaymentBox({
   const canInvoice = canConfirm && order.status !== 'error' && invoicesOk && !directorio && (!exchange || hasNewLines);
   const noun = CONFIRM_NOUN[order.kind] ?? 'venta';
   // Sin factura se cobra solo en efectivo (el servidor también lo valida).
-  const cashOnly = noPayment || (saved.length > 0 && saved.every((p) => p.methodId === CASH_ONLY_METHOD));
+  const cashOnly = noPayment || (saved.length > 0 && saved.every((p) => CASH_ONLY_METHODS.includes(p.methodId)));
   const noInvoiceBlocked = (!cashOnly && !directorio) || invoiceHint || hasGifts;
   return (
     <aside className={styles.payBox} aria-label="Cobro">
@@ -256,6 +333,12 @@ export default function PaymentBox({
               <h3 className={styles.sectionLabel}>Medio de pago{exchange ? ` (se cobra ${formatMoney(due)})` : ''}</h3>
               {withCredit && <p className={styles.hint}>Pagar con saldo no suma descuento de efectivo</p>}
               {creditConsumed && <Notice kind="info">El saldo ya se descontó: para cambiar el pago anulá el pedido y armalo de nuevo</Notice>}
+              {usdWanted && fx?.error && (
+                <>
+                  <Notice kind="error">{fx.error}</Notice>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadFx}>Probar de nuevo</button>
+                </>
+              )}
               {mode === 'single' ? (
                 <>
                   <div className={styles.methodGrid}>
@@ -281,7 +364,26 @@ export default function PaymentBox({
                       </select>
                     </label>
                   )}
-                  <OperationInput method={methodById.get(single.methodId)} value={single.operationNumber} disabled={payDisabled} onChange={(v) => setSingle((s) => ({ ...s, operationNumber: v }))} onCommit={commitSingleOp} />
+                  {singleUsd && rate && (
+                    <>
+                      <p className="num"><strong>Total: {formatUsd(usdDue)}</strong> · Cotización blue del {fxDay(fx.date)}: {formatMoney(rate)}</p>
+                      <label className="field">
+                        <span className="field-label">Recibido (US$)</span>
+                        <input
+                          className="input num"
+                          inputMode="decimal"
+                          placeholder={moneyText(usdDue)}
+                          value={usdText}
+                          disabled={payDisabled}
+                          onChange={(e) => setUsdText(e.target.value)}
+                          onBlur={commitSingle}
+                          onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitSingle(); } }}
+                        />
+                      </label>
+                      {usdChange > 0 && <p className={`${styles.assign} num`}>Vuelto: {formatMoney(usdChange)} ({formatUsd(round2(usdIn.value - due / rate))})</p>}
+                    </>
+                  )}
+                  <OperationInput method={methodById.get(single.methodId)} value={single.operationNumber} disabled={payDisabled} onChange={(v) => setSingle((s) => ({ ...s, operationNumber: v }))} onCommit={commitSingle} />
                   <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={startSplit}>Dividir pago</button>
                 </>
               ) : (
@@ -290,8 +392,9 @@ export default function PaymentBox({
                   <p className={styles.hint}>El total se recalcula al aplicar: con pago dividido vale el menor descuento</p>
                   {rows.map((r, i) => (
                     <div key={i} className={styles.splitRow}>
-                      <MethodSelect methods={methods} row={r} disabled={payDisabled} onChange={(change) => setRow(i, change)} />
-                      <input className="input input-sm num" inputMode="decimal" aria-label="Monto" placeholder="Monto" value={r.amount} disabled={payDisabled} onChange={(e) => setRow(i, { amount: e.target.value })} />
+                      <MethodSelect methods={methods} row={r} disabled={payDisabled} onChange={(change) => changeRowMethod(i, change)} />
+                      <input className="input input-sm num" inputMode="decimal" aria-label={isUsd(r.methodId) ? 'Monto (US$)' : 'Monto'} placeholder={isUsd(r.methodId) ? 'Monto (US$)' : 'Monto'} value={r.amount} disabled={payDisabled} onChange={(e) => setRow(i, { amount: e.target.value })} />
+                      {isUsd(r.methodId) && <span className={`${styles.hint} num`}>{rate ? `= ${formatMoney(rowPesos(r))}` : 'Sin cotización'}</span>}
                       <OperationInput small method={methodById.get(r.methodId)} value={r.operationNumber} disabled={payDisabled} onChange={(v) => setRow(i, { operationNumber: v })} />
                       {r.methodId === creditMethod.id
                         ? <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title="Lo que falta, hasta el saldo disponible">Completar con saldo</button>
@@ -299,8 +402,9 @@ export default function PaymentBox({
                       {rows.length > 2 && <button type="button" className="btn btn-ghost btn-sm" aria-label="Quitar fila" disabled={payDisabled} onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>×</button>}
                     </div>
                   ))}
-                  <p className={`${styles.assign} num ${rest === 0 ? styles.assignOk : styles.assignBad}`} role="status">
-                    {rest === 0 ? 'Montos completos' : rest > 0 ? `Falta asignar ${formatMoney(rest)}` : `Sobra ${formatMoney(-rest)}`}
+                  {rate && rows.some((r) => isUsd(r.methodId)) && <p className={styles.hint}>Cotización blue del {fxDay(fx.date)}: {formatMoney(rate)}</p>}
+                  <p className={`${styles.assign} num ${restOk ? styles.assignOk : styles.assignBad}`} role="status">
+                    {restOk ? 'Montos completos' : rest > 0 ? `Falta asignar ${formatMoney(rest)}` : `Sobra ${formatMoney(-rest)}`}
                   </p>
                   <Notice kind="error">{splitError}</Notice>
                   <div className={styles.rowActions}>
@@ -354,7 +458,7 @@ export default function PaymentBox({
               const d = m?.details?.find((x) => x.id === p.detailId);
               return (
                 <p key={`${p.methodId}:${p.detailId ?? ''}`} className={styles.payLine}>
-                  <span>{m?.label ?? p.methodId}{d ? ` · ${d.label}` : ''}</span>
+                  <span>{m?.label ?? p.methodId}{d ? ` · ${d.label}` : ''}{p.usd != null ? ` · ${formatUsd(p.usd)}` : ''}{p.change > 0 ? ` · vuelto ${formatMoney(p.change)}` : ''}</span>
                   {p.amount != null && <strong className="num">{formatMoney(p.amount)}</strong>}
                 </p>
               );

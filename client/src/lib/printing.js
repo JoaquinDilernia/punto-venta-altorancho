@@ -3,7 +3,7 @@
 // se imprime con print(); con Chrome abierto con --kiosk-printing sale directo
 // a la impresora predeterminada, sin diálogo.
 import logoUrl from '../assets/logo-altorancho.png';
-import { formatMoney } from './labels.js';
+import { formatMoney, formatUsd, fxDay } from './labels.js';
 import { toMs } from './format.js';
 
 const TZ = 'America/Argentina/Buenos_Aires';
@@ -66,7 +66,17 @@ export function saleReceiptHtml(order, ctx) {
     }
   }
   const collect = t.collect ?? t.total ?? 0;
-  const payments = (order.payments ?? []).map((p) => row(esc(ctx.methodLabel(p)), formatMoney(p.amount ?? collect))).join('');
+  // Efectivo USD: los dólares recibidos, la cotización del día y el vuelto en pesos.
+  const payments = (order.payments ?? []).map((p) => {
+    if (p.usd == null) return row(esc(ctx.methodLabel(p)), formatMoney(p.amount ?? collect));
+    const rate = order.fx?.rate ?? p.rate;
+    const day = order.fx?.date ? ` del ${esc(fxDay(order.fx.date))}` : '';
+    return [
+      row(esc(ctx.methodLabel(p)), formatUsd(p.usd)),
+      rate ? `<tr><td colspan="2" class="sub">Cotización blue${day}: ${formatMoney(rate)}</td></tr>` : '',
+      p.change > 0 ? row('Vuelto', formatMoney(p.change)) : '',
+    ].join('');
+  }).join('');
   const customer = order.customer?.name ? `<p>Cliente: ${esc(order.customer.name)}${order.customer.docNumber ? ` (${esc(order.customer.docNumber)})` : ''}</p>` : '';
   return page(`Recibo ${order.number}`, `
 <div class="head"><p>${esc(ctx.localName)}</p><p>FECHA: ${dateOf(order)}</p><p>PEDIDO: ${esc(order.number)}</p>

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../lib/api.js';
-import { formatMoney } from '../../lib/labels.js';
+import { formatMoney, formatUsd } from '../../lib/labels.js';
 import { formatDateTime, formatTime, round2 } from '../../lib/format.js';
 import { Notice } from '../../components/ui.jsx';
 import { parseMoney } from './money.js';
@@ -19,11 +19,15 @@ const movementSign = (m) => (m.type === 'ingreso_usd' || m.type === 'traspaso' ?
 const BOX_ORDER = ['fiscal', 'internal'];
 // Fondo automático: lo que quedó en cada caja en el último cierre (contado − enviado).
 const carryOf = (last) => (last?.countedByBox ? Object.fromEntries(BOX_ORDER.map((b) => [b, round2((last.countedByBox[b] ?? 0) - (last.sentByBox?.[b] ?? 0))])) : null);
-const usd = (n) => `US$ ${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 }).format(n ?? 0)}`;
+const usd = formatUsd;
 
 function diffText(diff) {
   if (diff === 0) return 'Cierra justo';
   return `${diff > 0 ? '+ ' : ''}${formatMoney(diff)} ${diff < 0 ? '(falta)' : '(sobra)'}`;
+}
+function usdDiffText(diff) {
+  if (diff === 0) return 'Cierra justo';
+  return `${diff > 0 ? '+' : '−'} ${usd(Math.abs(diff))} ${diff < 0 ? '(falta)' : '(sobra)'}`;
 }
 
 // Resumen del día: un renglón por medio de pago (con las cuotas debajo), el total
@@ -147,6 +151,8 @@ export default function CashDayView({ config, scope, onChanged }) {
   // Cierre por caja: lo contado y lo que se manda a administración de cada una.
   const [counted, setCounted] = useState({ fiscal: '', internal: '' });
   const [sent, setSent] = useState({ fiscal: '', internal: '' });
+  // Dólares contados por caja (ventas en Efectivo USD): se mandan todos a administración.
+  const [countedUsd, setCountedUsd] = useState({ fiscal: '', internal: '' });
   const [confirmClose, setConfirmClose] = useState(false);
   const [notes, setNotes] = useState('');
   const [movement, setMovement] = useState({ type: 'gasto', concept: '', amount: '', usdAmount: '', rate: '', direction: 'a_interna', box: '', category: '' });
@@ -254,12 +260,14 @@ export default function CashDayView({ config, scope, onChanged }) {
   async function closeCash() {
     if (!closeForm.ready) { setNotice({ kind: 'error', text: closeForm.problem }); setConfirmClose(false); return; }
     // La observación viaja con el cierre aunque no se haya guardado aparte.
-    const result = await run(() => api('/cash/close', { method: 'POST', body: { countedByBox: closeForm.counted, sentByBox: closeForm.sent, notes, ...withScope } }));
+    const usdPart = closeForm.countedUsd ? { countedUsdByBox: closeForm.countedUsd } : {};
+    const result = await run(() => api('/cash/close', { method: 'POST', body: { countedByBox: closeForm.counted, sentByBox: closeForm.sent, ...usdPart, notes, ...withScope } }));
     setConfirmClose(false);
     if (!result || result === true) return;
     setClosed(result.summary ?? null);
     setCounted({ fiscal: '', internal: '' });
     setSent({ fiscal: '', internal: '' });
+    setCountedUsd({ fiscal: '', internal: '' });
     notesDirty.current = false;
     setNotes('');
     onChanged?.();
@@ -269,16 +277,24 @@ export default function CashDayView({ config, scope, onChanged }) {
   const summary = current?.summary;
   const lastClosed = current?.lastClosed;
   const carry = carryOf(lastClosed);
+  const usdExpectedOf = (box) => summary?.usdByBox?.[box]?.expected ?? 0;
   // Cierre: cada caja con lo contado y lo que se manda (puede ser 0, no más que lo contado).
   const closeForm = (() => {
     const c = Object.fromEntries(BOX_ORDER.map((b) => [b, parseMoney(counted[b])]));
     const e = Object.fromEntries(BOX_ORDER.map((b) => [b, parseMoney(sent[b])]));
     const missing = BOX_ORDER.find((b) => !c[b].ok || !e[b].ok);
     const over = BOX_ORDER.find((b) => c[b].ok && e[b].ok && e[b].value > c[b].value);
-    const problem = missing ? `Escribí lo contado y lo que se manda a administración de la ${BOXES[missing].toLowerCase()} (puede ser 0).` : over ? `No podés mandar más de lo que contaste en la ${BOXES[over].toLowerCase()}.` : '';
+    // Dólares: solo si alguna caja tiene que tener; una caja sin dólares y sin nada escrito va en 0.
+    const withUsd = BOX_ORDER.some((b) => usdExpectedOf(b) > 0);
+    const u = Object.fromEntries(BOX_ORDER.map((b) => [b, countedUsd[b].trim() === '' && usdExpectedOf(b) === 0 ? { ok: true, value: 0 } : parseMoney(countedUsd[b])]));
+    const usdMissing = withUsd ? BOX_ORDER.find((b) => !u[b].ok) : null;
+    const problem = missing ? `Escribí lo contado y lo que se manda a administración de la ${BOXES[missing].toLowerCase()} (puede ser 0).`
+      : over ? `No podés mandar más de lo que contaste en la ${BOXES[over].toLowerCase()}.`
+        : usdMissing ? `Escribí los dólares contados en la ${BOXES[usdMissing].toLowerCase()} (puede ser 0).` : '';
     return {
-      ready: !problem, problem, parsed: c, parsedSent: e,
+      ready: !problem, problem, parsed: c, parsedSent: e, parsedUsd: u,
       counted: Object.fromEntries(BOX_ORDER.map((b) => [b, c[b].value])), sent: Object.fromEntries(BOX_ORDER.map((b) => [b, e[b].value])),
+      countedUsd: withUsd ? Object.fromEntries(BOX_ORDER.map((b) => [b, u[b].value])) : null,
     };
   })();
 
@@ -298,6 +314,11 @@ export default function CashDayView({ config, scope, onChanged }) {
               {' '}· mandan {formatMoney(closed.byBox[box].sent)} · queda de fondo {formatMoney(closed.byBox[box].remaining)}
             </p>
           )) : <p className={`num ${closed.difference === 0 ? styles.diffOk : styles.diffBad}`}>Diferencia de efectivo: {diffText(closed.difference)}</p>}
+          {BOX_ORDER.filter((box) => closed.usdByBox?.[box]?.difference != null && (closed.usdByBox[box].expected > 0 || closed.usdByBox[box].counted > 0)).map((box) => (
+            <p key={`usd-${box}`} className="num">
+              Dólares de la {BOXES[box].toLowerCase()}: <span className={closed.usdByBox[box].difference === 0 ? styles.diffOk : styles.diffBad}>diferencia {usdDiffText(closed.usdByBox[box].difference)}</span>
+            </p>
+          ))}
         </section>
       )}
 
@@ -416,8 +437,13 @@ export default function CashDayView({ config, scope, onChanged }) {
               const c = closeForm.parsed[box];
               const e = closeForm.parsedSent[box];
               const diff = b && c.ok ? round2(c.value - b.expected) : null;
+              const usdExpected = usdExpectedOf(box);
+              const showUsd = usdExpected > 0 || countedUsd[box] !== '';
+              const u = closeForm.parsedUsd[box];
+              const usdDiff = showUsd && countedUsd[box].trim() !== '' && u.ok ? round2(u.value - usdExpected) : null;
               return (
-                <div key={box} className={styles.inlineForm}>
+                <Fragment key={box}>
+                <div className={styles.inlineForm}>
                   <label className="field">
                     <span className="field-label">Contado en la {BOXES[box].toLowerCase()}</span>
                     <input className="input num" inputMode="decimal" value={counted[box]} placeholder={`Tendría que haber ${formatMoney(b?.expected ?? 0)}`} onChange={(ev) => { setCounted((x) => ({ ...x, [box]: ev.target.value })); setConfirmClose(false); }} />
@@ -431,13 +457,24 @@ export default function CashDayView({ config, scope, onChanged }) {
                     {c.ok && e.ok && <span className={styles.muted}> · Queda de fondo: {formatMoney(round2(c.value - e.value))}</span>}
                   </p>
                 </div>
+                {showUsd && (
+                  <div className={styles.inlineForm}>
+                    <p className="num">Dólares que tiene que haber: <strong>{usd(usdExpected)}</strong> <span className={styles.muted}>({BOXES[box].toLowerCase()})</span></p>
+                    <label className="field">
+                      <span className="field-label">Dólares contados (US$)</span>
+                      <input className="input num" inputMode="decimal" value={countedUsd[box]} placeholder={`Tendría que haber ${usd(usdExpected)}`} onChange={(ev) => { setCountedUsd((x) => ({ ...x, [box]: ev.target.value })); setConfirmClose(false); }} />
+                    </label>
+                    <p className="num">{usdDiff != null && <span className={usdDiff === 0 ? styles.diffOk : styles.diffBad}>Diferencia: {usdDiffText(usdDiff)}</span>}</p>
+                  </div>
+                )}
+                </Fragment>
               );
             })}
             {!confirmClose ? (
               <div><button type="button" className="btn btn-danger btn-lg" disabled={busy || !closeForm.ready} onClick={() => setConfirmClose(true)}>Cerrar caja</button></div>
             ) : (
               <div className={styles.confirmBox} role="alertdialog" aria-label="Cerrar la caja">
-                <p>¿Cerrar la caja? Con factura: contado {formatMoney(closeForm.counted.fiscal)}, mandan {formatMoney(closeForm.sent.fiscal)}. Sin factura: contado {formatMoney(closeForm.counted.internal)}, mandan {formatMoney(closeForm.sent.internal)}. Después no se pueden confirmar ventas hasta abrir una nueva.</p>
+                <p>¿Cerrar la caja? Con factura: contado {formatMoney(closeForm.counted.fiscal)}, mandan {formatMoney(closeForm.sent.fiscal)}. Sin factura: contado {formatMoney(closeForm.counted.internal)}, mandan {formatMoney(closeForm.sent.internal)}.{closeForm.countedUsd ? ` Dólares contados: con factura ${usd(closeForm.countedUsd.fiscal)}, sin factura ${usd(closeForm.countedUsd.internal)}.` : ''} Después no se pueden confirmar ventas hasta abrir una nueva.</p>
                 <div className={styles.rowActions}>
                   <button type="button" className="btn btn-secondary" onClick={() => setConfirmClose(false)}>No, volver</button>
                   <button type="button" className="btn btn-danger" disabled={busy} onClick={closeCash}>{busy ? 'Cerrando…' : 'Sí, cerrar caja'}</button>
