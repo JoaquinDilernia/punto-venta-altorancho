@@ -93,8 +93,11 @@ export default function PaymentBox({
 
   const [mode, setMode] = useState(saved.length > 1 ? 'split' : 'single');
   const [single, setSingle] = useState({ methodId: saved[0]?.methodId ?? '', detailId: saved[0]?.detailId ?? '', operationNumber: saved[0]?.operationNumber ?? '' });
-  // Dólares recibidos con Efectivo USD como único medio.
-  const [usdText, setUsdText] = useState(saved.length === 1 ? moneyText(saved[0].usd) : '');
+  // Dólares recibidos con Efectivo USD como único medio. Siempre arranca vacío: lo
+  // guardado puede ser el provisorio de chooseMethod, y no se confirma hasta que la
+  // caja escriba y guarde lo que recibió (también después de reabrir el pedido).
+  const [usdText, setUsdText] = useState('');
+  const chosenMethod = useRef(single.methodId);
   // En las filas de Efectivo USD el monto se escribe en dólares.
   const [rows, setRows] = useState(() => (saved.length > 1
     ? saved.map((p) => ({ methodId: p.methodId, detailId: p.detailId ?? '', amount: moneyText(p.usd ?? p.amount), operationNumber: p.operationNumber ?? '' }))
@@ -214,13 +217,18 @@ export default function PaymentBox({
 
   // ---- Pago simple ----
   async function chooseMethod(m) {
+    const again = single.methodId === m.id;
+    chosenMethod.current = m.id;
     setSingle({ methodId: m.id, detailId: '', operationNumber: '' });
     if (m.currency === 'USD') {
-      // Se guarda ya con el total en dólares para que el desglose use su descuento;
-      // la caja después escribe lo que recibió.
+      // Otra vez Efectivo USD: no se borra lo que ya se escribió.
+      if (again && usdText) return;
+      // Se guarda ya un monto provisorio para que el desglose use su descuento; la
+      // caja después escribe y guarda lo que recibió (el campo queda vacío).
       setUsdText('');
       const today = await loadFx();
-      if (today?.rate) onPatch({ payments: [{ methodId: m.id, detailId: null, usd: Math.max(0.01, round2(due / today.rate)) }] });
+      // Si mientras tanto se eligió otro medio, no se pisa.
+      if (today?.rate && chosenMethod.current === m.id) onPatch({ payments: [{ methodId: m.id, detailId: null, usd: Math.max(0.01, round2(due / today.rate)) }] });
       return;
     }
     if (!m.details?.length) onPatch({ payments: [{ methodId: m.id, detailId: null }] });
@@ -238,12 +246,14 @@ export default function PaymentBox({
   // ---- Pago dividido ----
   function startSplit() {
     setSplitError('');
+    chosenMethod.current = '';
     setRows([{ ...single, amount: isUsd(single.methodId) ? usdText : '' }, { methodId: '', detailId: '', amount: '', operationNumber: '' }]);
     setMode('split');
   }
   function endSplit() {
     setSplitError('');
     const first = rows.find(rowComplete);
+    chosenMethod.current = first?.methodId ?? '';
     setMode('single');
     if (first && isUsd(first.methodId)) {
       setSingle({ methodId: first.methodId, detailId: '', operationNumber: '' });
@@ -398,7 +408,7 @@ export default function PaymentBox({
                       <OperationInput small method={methodById.get(r.methodId)} value={r.operationNumber} disabled={payDisabled} onChange={(v) => setRow(i, { operationNumber: v })} />
                       {r.methodId === creditMethod.id
                         ? <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title="Lo que falta, hasta el saldo disponible">Completar con saldo</button>
-                        : <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title="Completar con lo que falta">Resto</button>}
+                        : <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title={isUsd(r.methodId) ? 'Lo que falta, en dólares a la cotización del día' : 'Completar con lo que falta'}>{isUsd(r.methodId) ? 'Completar' : 'Resto'}</button>}
                       {rows.length > 2 && <button type="button" className="btn btn-ghost btn-sm" aria-label="Quitar fila" disabled={payDisabled} onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>×</button>}
                     </div>
                   ))}
