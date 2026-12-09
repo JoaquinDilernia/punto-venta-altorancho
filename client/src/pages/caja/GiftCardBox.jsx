@@ -48,7 +48,7 @@ export default function GiftCardBox({ giftCards = [], editable, busy, onAdd, onR
       {giftCards.map((g) => (
         <p key={g.code} className={styles.payLine}>
           <span>{g.code} — <strong className="num">{formatMoney(g.amount)}</strong></span>
-          <button type="button" className={styles.linkBtn} disabled={!editable || disabled} onClick={() => run(() => onRemove(g.code))}>Quitar</button>
+          {editable && <button type="button" className={styles.linkBtn} disabled={!editable || disabled} onClick={() => run(() => onRemove(g.code))}>Quitar</button>}
         </p>
       ))}
       {needsInvoice && giftCards.length > 0 && <p className={styles.hint}>Con gift card la venta va con factura</p>}

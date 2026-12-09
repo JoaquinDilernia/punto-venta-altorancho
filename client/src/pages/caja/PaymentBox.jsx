@@ -243,7 +243,7 @@ export default function PaymentBox({
                 <Notice kind="info">Venta a Directorio: al costo y no se cobra ahora. Se registra como venta interna (sin ARCA) a cobrar, y sale el stock.</Notice>
               </section>
             )}
-            {!directorio && !exchange && (
+            {!directorio && !exchange && invoicesOk && (
               <GiftCardBox giftCards={giftCards} editable busy={busy || confirming} onAdd={onAddGift} onRemove={onRemoveGift} needsInvoice={!order.wantsInvoice} />
             )}
             {noPayment && !directorio && (children ?? (
