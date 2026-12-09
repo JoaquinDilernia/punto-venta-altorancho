@@ -10,7 +10,7 @@ import ReturnLines from '../../components/ReturnLines.jsx';
 import PriceListPicker from '../../components/PriceListPicker.jsx';
 import { priceListOf, priceListTagError } from '../../lib/priceLists.js';
 import { returnBody, holderDocsOf, holderDiffers } from '../../lib/returns.js';
-import { LineDialog, LineRow, activeLinesOf, lineBody } from './lineParts.jsx';
+import { LineDialog, LineRow, activeLinesOf, lineBody, lineEditBody } from './lineParts.jsx';
 import styles from './caja.module.css';
 
 // Pedido nuevo armado en el mostrador: mismo flujo que el vendedor (carrito ->
@@ -22,7 +22,7 @@ export default function NewOrderView({ config, localId, scope, onSubmitted }) {
   const [loading, setLoading] = useState(true);
   const [customer, setCustomer] = useState(EMPTY_CUSTOMER);
   const [shipping, setShipping] = useState(EMPTY_SHIPPING);
-  const [dialog, setDialog] = useState(null); // { product } | { line }
+  const [dialog, setDialog] = useState(null); // { product } | { varios: true } | { line }
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -70,8 +70,8 @@ export default function NewOrderView({ config, localId, scope, onSubmitted }) {
     }
   }
 
-  async function addLine(product, v) {
-    const line = lineBody({ ...v, productId: product.productId });
+  // `line`: producto del catálogo (lineBody) o Artículo varios (variosBody).
+  async function addLine(line) {
     const order = cart
       ? await api(`/carts/${cart.id}/lines`, { method: 'POST', body: { line } })
       : await api('/carts', { method: 'POST', body: scope ? { line, localId: scope, priceList: nextList } : { line, priceList: nextList } });
@@ -81,7 +81,7 @@ export default function NewOrderView({ config, localId, scope, onSubmitted }) {
   }
   async function editLine(line, v) {
     setCart(await api(`/orders/${cart.id}/lines/${line.lineId}`, {
-      method: 'PATCH', body: { qty: v.qty, origin: v.origin, delivery: v.delivery, pickupLocalId: v.pickupLocalId, toManufacture: v.toManufacture === true },
+      method: 'PATCH', body: lineEditBody(line, v),
     }));
     setNotice('');
     setDialog(null);
@@ -150,7 +150,14 @@ export default function NewOrderView({ config, localId, scope, onSubmitted }) {
       </header>
       <div className={styles.newGrid}>
         <div className={styles.newSearch}>
-          {loading ? <p className={styles.muted}>Cargando…</p> : <ProductSearch payMethods={payMethods} localId={scope} onPick={(product) => setDialog({ product })} />}
+          {loading ? <p className={styles.muted}>Cargando…</p> : (
+            <>
+              <div className={styles.variosRow}>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setDialog({ varios: true })}>+ Artículo varios</button>
+              </div>
+              <ProductSearch payMethods={payMethods} localId={scope} onPick={(product) => setDialog({ product })} />
+            </>
+          )}
         </div>
 
         <section className={styles.newCart} aria-label="Carrito">
@@ -217,12 +224,17 @@ export default function NewOrderView({ config, localId, scope, onSubmitted }) {
 
       {dialog && (
         <LineDialog
-          key={dialog.product?.productId ?? dialog.line.lineId}
+          key={dialog.product?.productId ?? dialog.line?.lineId ?? 'varios'}
           product={dialog.product}
           line={dialog.line}
+          varios={dialog.varios === true}
           locales={locales}
           ownLocalId={localId}
-          onConfirm={(v) => (dialog.product ? addLine(dialog.product, v) : editLine(dialog.line, v))}
+          onConfirm={(v) => {
+            if (dialog.product) return addLine(lineBody({ ...v, productId: dialog.product.productId }));
+            if (dialog.varios) return addLine(v);
+            return editLine(dialog.line, v);
+          }}
           onClose={() => setDialog(null)}
         />
       )}

@@ -13,7 +13,7 @@ import { PRICE_LIST_LABELS, priceListOf, priceListTagError } from '../../lib/pri
 import { KIND_LABELS, holderDiffers, holderReasonFromNotes } from '../../lib/returns.js';
 import PaymentBox from './PaymentBox.jsx';
 import RefundBox, { refundCovers } from './RefundBox.jsx';
-import { KindTag, LineDialog, LineRow, activeLinesOf, lineBody } from './lineParts.jsx';
+import { KindTag, LineDialog, LineRow, activeLinesOf, lineBody, lineEditBody } from './lineParts.jsx';
 import { moneyText, parseMoney } from './money.js';
 import { exchangeTicketHtml, getAutoPrint, printHtml, printSaleDocs, saleReceiptHtml, setAutoPrint } from '../../lib/printing.js';
 import styles from './caja.module.css';
@@ -146,7 +146,7 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
   const [confirming, setConfirming] = useState(false);
   const [confirmError, setConfirmError] = useState(null);
   const [confirmingWith, setConfirmingWith] = useState(null); // true | false mientras confirma
-  const [dialog, setDialog] = useState(null); // { product } | { line }
+  const [dialog, setDialog] = useState(null); // { product } | { varios: true } | { line }
   const [annul, setAnnul] = useState(null); // null | { reason }
   const [holderReason, setHolderReason] = useState(null);
   const [refundPending, setRefundPending] = useState(false);
@@ -264,14 +264,15 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
   const saveHolderReason = () => patch({ holderChangeReason: (holderReason ?? '').trim() });
   const saveRefund = (refund) => patchPayment({ refund });
 
-  async function addLine(product, v) {
-    await api(`/orders/${orderId}/lines`, { method: 'POST', body: { line: lineBody({ ...v, productId: product.productId }) } });
+  // `line`: producto del catálogo (lineBody) o Artículo varios (variosBody).
+  async function addLine(line) {
+    await api(`/orders/${orderId}/lines`, { method: 'POST', body: { line } });
     await load();
     setDialog(null);
   }
   async function editLine(line, v) {
     await api(`/orders/${orderId}/lines/${line.lineId}`, {
-      method: 'PATCH', body: { qty: v.qty, origin: v.origin, delivery: v.delivery, pickupLocalId: v.pickupLocalId, toManufacture: v.toManufacture === true },
+      method: 'PATCH', body: lineEditBody(line, v),
     });
     await load();
     setDialog(null);
@@ -479,6 +480,9 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
             {editable && (
               <details className={styles.addBox}>
                 <summary className="btn btn-secondary btn-sm">Agregar producto</summary>
+                <div className={styles.variosRow}>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={busy || confirming} onClick={() => setDialog({ varios: true })}>+ Artículo varios</button>
+                </div>
                 <ProductSearch
                   payMethods={[]}
                   localId={order.localId}
@@ -619,12 +623,17 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
 
       {dialog && (
         <LineDialog
-          key={dialog.product?.productId ?? dialog.line.lineId}
+          key={dialog.product?.productId ?? dialog.line?.lineId ?? 'varios'}
           product={dialog.product}
           line={dialog.line}
+          varios={dialog.varios === true}
           locales={locales}
           ownLocalId={order.localId ?? localId}
-          onConfirm={(v) => (dialog.product ? addLine(dialog.product, v) : editLine(dialog.line, v))}
+          onConfirm={(v) => {
+            if (dialog.product) return addLine(lineBody({ ...v, productId: dialog.product.productId }));
+            if (dialog.varios) return addLine(v);
+            return editLine(dialog.line, v);
+          }}
           onClose={() => setDialog(null)}
         />
       )}

@@ -6,6 +6,7 @@ import { AppHeader, EmptyState, Notice } from '../components/ui.jsx';
 import ProductSearch from '../components/ProductSearch.jsx';
 import StockBadges from '../components/StockBadges.jsx';
 import LineEditor, { availableFor, defaultLineValue } from '../components/LineEditor.jsx';
+import VariosFields, { VARIOS_SKU, VARIOS_TITLE, variosValueOf, variosErrors, variosBody } from '../components/VariosFields.jsx';
 import CustomerForm, { EMPTY_CUSTOMER, customerErrors } from '../components/CustomerForm.jsx';
 import ShippingFields, { EMPTY_SHIPPING, shippingErrors, shippingBody } from '../components/ShippingFields.jsx';
 import ReturnPicker from '../components/ReturnPicker.jsx';
@@ -17,12 +18,17 @@ import styles from './VendedorPanel.module.css';
 
 const activeLinesOf = (cart) => (cart?.lines ?? []).filter((l) => l.status !== 'eliminado');
 
-// Hoja inferior para agregar un producto o editar una línea del carrito.
-// Los errores del servidor se muestran adentro, sin perder lo elegido.
-function LineSheet({ product, line, locales, ownLocalId, onConfirm, onClose }) {
-  const [value, setValue] = useState(() => (product
-    ? defaultLineValue(product.stock)
-    : { qty: line.qty, origin: line.origin, delivery: line.delivery, pickupLocalId: line.pickupLocalId ?? null, toManufacture: line.toManufacture === true }));
+// Hoja inferior para agregar un producto, un Artículo varios (`varios`) o
+// editar una línea del carrito (la de Artículo varios edita descripción,
+// precio y cantidad). Los errores del servidor se muestran adentro, sin
+// perder lo elegido.
+function LineSheet({ product, line, varios = false, locales, ownLocalId, onConfirm, onClose }) {
+  const custom = varios || line?.custom === true;
+  const [value, setValue] = useState(() => {
+    if (custom) return variosValueOf(line);
+    if (product) return defaultLineValue(product.stock);
+    return { qty: line.qty, origin: line.origin, delivery: line.delivery, pickupLocalId: line.pickupLocalId ?? null, toManufacture: line.toManufacture === true };
+  });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -32,39 +38,49 @@ function LineSheet({ product, line, locales, ownLocalId, onConfirm, onClose }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const missingLocal = value.delivery === 'retira_otro_local' && !value.pickupLocalId;
+  const missingLocal = !custom && value.delivery === 'retira_otro_local' && !value.pickupLocalId;
   const noStock = Boolean(product) && availableFor(product.stock, value.origin) === 0;
 
   async function confirm() {
+    if (custom) {
+      const errors = variosErrors(value);
+      if (errors.length) { setError(errors.join('. ')); return; }
+    }
     setSaving(true);
     setError('');
     try {
-      await onConfirm({ ...value, pickupLocalId: value.delivery === 'retira_otro_local' ? value.pickupLocalId : null });
+      await onConfirm(custom ? variosBody(value) : { ...value, pickupLocalId: value.delivery === 'retira_otro_local' ? value.pickupLocalId : null });
     } catch (err) {
       setError(err.message);
       setSaving(false);
     }
   }
 
+  const shown = custom ? { sku: VARIOS_SKU, name: VARIOS_TITLE } : product ?? line;
+  const adding = Boolean(product) || varios;
   return (
     <div className={styles.backdrop} onClick={onClose}>
-      <div className={styles.sheet} role="dialog" aria-modal="true" aria-label={product ? 'Agregar al carrito' : 'Editar línea'} onClick={(e) => e.stopPropagation()}>
+      <div className={styles.sheet} role="dialog" aria-modal="true" aria-label={adding ? 'Agregar al carrito' : 'Editar línea'} onClick={(e) => e.stopPropagation()}>
         <div className={styles.sheetHead}>
           <div className={styles.sheetTitle}>
-            <p className={styles.sku}>{(product ?? line).sku}</p>
-            <h2>{(product ?? line).name}</h2>
+            <p className={styles.sku}>{shown.sku}</p>
+            <h2>{shown.name}</h2>
           </div>
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Cerrar">×</button>
         </div>
         <div className={styles.sheetBody}>
-          {product && <StockBadges stock={product.stock} />}
-          <LineEditor stock={product?.stock ?? null} locales={locales} ownLocalId={ownLocalId} value={value} onChange={setValue} />
+          {custom ? <VariosFields value={value} onChange={setValue} autoFocus /> : (
+            <>
+              {product && <StockBadges stock={product.stock} />}
+              <LineEditor stock={product?.stock ?? null} locales={locales} ownLocalId={ownLocalId} value={value} onChange={setValue} />
+            </>
+          )}
           <Notice kind="error">{noStock ? 'Sin stock disponible en ninguna ubicación' : error}</Notice>
         </div>
         <div className={styles.sheetActions}>
           <button type="button" className="btn btn-secondary btn-lg" onClick={onClose}>Cancelar</button>
           <button type="button" className="btn btn-primary btn-lg" onClick={confirm} disabled={saving || missingLocal || noStock}>
-            {saving ? 'Guardando…' : product ? 'Agregar' : 'Guardar'}
+            {saving ? 'Guardando…' : adding ? 'Agregar' : 'Guardar'}
           </button>
         </div>
       </div>
@@ -111,7 +127,7 @@ export default function VendedorPanel() {
   const [drafts, setDrafts] = useState({}); // cliente y envío por carrito
   const [notice, setNotice] = useState({ kind: 'error', text: '' });
   const [sent, setSent] = useState('');
-  const [sheet, setSheet] = useState(null); // { product } | { line }
+  const [sheet, setSheet] = useState(null); // { product } | { varios: true } | { line }
   const [busy, setBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -187,8 +203,8 @@ export default function VendedorPanel() {
     productId: v.productId, qty: v.qty, origin: v.origin, delivery: v.delivery, pickupLocalId: v.pickupLocalId, toManufacture: v.toManufacture === true,
   });
 
-  async function addLine(product, v) {
-    const line = lineBody({ ...v, productId: product.productId });
+  // `line`: producto del catálogo (lineBody) o Artículo varios (variosBody).
+  async function addLine(line) {
     const order = cart
       ? await api(`/carts/${cart.id}/lines`, { method: 'POST', body: { line } })
       : await api('/carts', { method: 'POST', body: { line, priceList: nextList } });
@@ -202,7 +218,9 @@ export default function VendedorPanel() {
   async function editLine(line, v) {
     const order = await api(`/orders/${cart.id}/lines/${line.lineId}`, {
       method: 'PATCH',
-      body: { qty: v.qty, origin: v.origin, delivery: v.delivery, pickupLocalId: v.pickupLocalId, toManufacture: v.toManufacture === true },
+      body: line.custom
+        ? { description: v.description, price: v.price, qty: v.qty }
+        : { qty: v.qty, origin: v.origin, delivery: v.delivery, pickupLocalId: v.pickupLocalId, toManufacture: v.toManufacture === true },
     });
     putCart(order);
     setNotice({ kind: 'error', text: '' });
@@ -326,7 +344,14 @@ export default function VendedorPanel() {
 
       <main className={styles.main}>
         <div className={styles.searchCol}>
-          {loading ? <p>Cargando…</p> : <ProductSearch payMethods={payMethods} onPick={(product) => setSheet({ product })} />}
+          {loading ? <p>Cargando…</p> : (
+            <>
+              <div className={styles.variosRow}>
+                <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => setSheet({ varios: true })}>+ Artículo varios</button>
+              </div>
+              <ProductSearch payMethods={payMethods} onPick={(product) => setSheet({ product })} />
+            </>
+          )}
         </div>
 
         <aside className={styles.cartCol} aria-label="Carrito">
@@ -436,12 +461,17 @@ export default function VendedorPanel() {
 
       {sheet && (
         <LineSheet
-          key={sheet.product?.productId ?? sheet.line.lineId}
+          key={sheet.product?.productId ?? sheet.line?.lineId ?? 'varios'}
           product={sheet.product}
           line={sheet.line}
+          varios={sheet.varios === true}
           locales={locales}
           ownLocalId={user?.localId}
-          onConfirm={(v) => (sheet.product ? addLine(sheet.product, v) : editLine(sheet.line, v))}
+          onConfirm={(v) => {
+            if (sheet.product) return addLine(lineBody({ ...v, productId: sheet.product.productId }));
+            if (sheet.varios) return addLine(v);
+            return editLine(sheet.line, v);
+          }}
           onClose={() => setSheet(null)}
         />
       )}

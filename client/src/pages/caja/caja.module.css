@@ -257,3 +257,6 @@
   .lineTotal { min-width: 96px; }
   .methodGrid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
 }
+
+/* Botón "+ Artículo varios" arriba del buscador de productos. */
+.variosRow { display: flex; justify-content: flex-end; margin-bottom: var(--s-3); }
