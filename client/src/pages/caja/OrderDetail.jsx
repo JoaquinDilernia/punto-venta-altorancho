@@ -197,6 +197,19 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
     }
   }
   const patch = (body) => mutate(() => api(`/orders/${orderId}`, { method: 'PATCH', body }));
+  // Gift cards: el error de la API vuelve al cuadro de gift card (rechaza), no al aviso general.
+  async function giftRequest(path, method, body) {
+    setBusy(true);
+    setPayError('');
+    try {
+      await api(`/orders/${orderId}/gift-cards${path}`, { method, body });
+    } finally {
+      await load();
+      setBusy(false);
+    }
+  }
+  const addGift = (code) => giftRequest('', 'POST', { code });
+  const removeGift = (code) => giftRequest(`/${encodeURIComponent(code)}`, 'DELETE');
   const patchPayment = (body) => mutate(() => api(`/orders/${orderId}`, { method: 'PATCH', body }), true);
 
   const order = data?.order ?? null;
@@ -583,6 +596,8 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
           confirmError={confirmError}
           payError={payError}
           onPatch={patchPayment}
+          onAddGift={addGift}
+          onRemoveGift={removeGift}
           onConfirm={confirm}
           confirmingWith={confirmingWith}
           onGoCash={onGoCash}

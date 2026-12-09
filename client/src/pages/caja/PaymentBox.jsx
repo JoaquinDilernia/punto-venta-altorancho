@@ -4,6 +4,7 @@ import { formatMoney } from '../../lib/labels.js';
 import { round2 } from '../../lib/format.js';
 import { Notice } from '../../components/ui.jsx';
 import { moneyText, parseMoney } from './money.js';
+import GiftCardBox from './GiftCardBox.jsx';
 import styles from './caja.module.css';
 
 const SPLIT_WARNING = 'Con pago dividido se aplica el menor descuento de los medios elegidos';
@@ -61,7 +62,7 @@ function MethodSelect({ methods, row, onChange, disabled }) {
 // `invoiceHint`: la compra que vuelve tenía factura y hay algo nuevo (para la NC).
 export default function PaymentBox({
   order, preview, config, locale, busy, payError, editable, canConfirm, blockers, confirming, confirmError,
-  onPatch, onConfirm, onGoCash, invoiceHint = false, confirmingWith = null, children = null,
+  onPatch, onConfirm, onGoCash, onAddGift, onRemoveGift, invoiceHint = false, confirmingWith = null, children = null,
 }) {
   const creditMethod = config.creditMethod ?? { id: 'saldo', label: 'Saldo a favor', discountPct: 0 };
   const saved = order.payments ?? [];
@@ -103,7 +104,10 @@ export default function PaymentBox({
   const due = totals ? (totals.collect ?? totals.total) : 0;
   const net = totals?.net ?? due;
   const directorio = order.priceList === 'directorio';
-  const noPayment = directorio || (exchange && Boolean(totals) && due === 0);
+  const giftCards = order.giftCards ?? [];
+  const giftValue = totals?.giftValue ?? 0;
+  const hasGifts = giftValue > 0;
+  const noPayment = directorio || (exchange && Boolean(totals) && due === 0) || (hasGifts && due === 0);
   const extra = preview ? preview.extraDiscount : order.extraDiscount;
   const previewError = preview?.error ?? '';
   const disabled = busy || confirming;
@@ -224,7 +228,7 @@ export default function PaymentBox({
   const noun = CONFIRM_NOUN[order.kind] ?? 'venta';
   // Sin factura se cobra solo en efectivo (el servidor también lo valida).
   const cashOnly = noPayment || (saved.length > 0 && saved.every((p) => p.methodId === CASH_ONLY_METHOD));
-  const noInvoiceBlocked = (!cashOnly && !directorio) || invoiceHint;
+  const noInvoiceBlocked = (!cashOnly && !directorio) || invoiceHint || hasGifts;
   return (
     <aside className={styles.payBox} aria-label="Cobro">
       <div className={styles.payBody}>
@@ -239,9 +243,12 @@ export default function PaymentBox({
                 <Notice kind="info">Venta a Directorio: al costo y no se cobra ahora. Se registra como venta interna (sin ARCA) a cobrar, y sale el stock.</Notice>
               </section>
             )}
+            {!directorio && !exchange && invoicesOk && (
+              <GiftCardBox giftCards={giftCards} editable busy={busy || confirming} onAdd={onAddGift} onRemove={onRemoveGift} needsInvoice={!order.wantsInvoice} />
+            )}
             {noPayment && !directorio && (children ?? (
               <section className={styles.paySection}>
-                <p className={styles.hint}>Lo que vuelve cubre lo nuevo: no hay nada para cobrar ni para devolver.</p>
+                <p className={styles.hint}>{hasGifts && !exchange ? 'Las gift cards cubren la compra: no hay nada para cobrar.' : 'Lo que vuelve cubre lo nuevo: no hay nada para cobrar ni para devolver.'}</p>
               </section>
             ))}
             {!noPayment && (<>
@@ -337,6 +344,8 @@ export default function PaymentBox({
             {(!exchange || hasNewLines) && !directorio && !invoicesOk && <p className={styles.hint}>Este local todavía no factura desde el sistema</p>}
           </>
         ) : (
+          <>
+          {giftCards.length > 0 && <GiftCardBox giftCards={giftCards} editable={false} />}
           <section className={styles.paySection}>
             <h3 className={styles.sectionLabel}>Medio de pago</h3>
             {saved.length === 0 && <p className={styles.hint}>{directorio ? 'Directorio: no se cobra' : exchange ? 'Sin cobro' : 'Sin datos de pago'}</p>}
@@ -362,16 +371,18 @@ export default function PaymentBox({
             {extra && <p className={styles.autoNote}>Descuento extra: {extra.name}</p>}
             <p className={styles.hint}>{order.invoiceMode === 'internal' ? 'Venta interna (sin factura)' : order.wantsInvoice ? 'Con factura' : 'Sin factura'}</p>
           </section>
+          </>
         )}
 
         {totals && !exchange && (
           <dl className={styles.breakdown}>
             <div><dt>Productos</dt><dd className="num">{formatMoney(totals.products)}</dd></div>
-            <div><dt>Descuento medio de pago{totals.paymentPct > 0 ? ` (${pct(totals.paymentPct)})` : ''}</dt><dd className="num">− {formatMoney(totals.paymentDiscount)}</dd></div>
+            <div><dt>Descuento medio de pago{totals.paymentPct > 0 ? ` (${pct(totals.paymentPct)}${hasGifts ? ' sobre la diferencia' : ''})` : ''}</dt><dd className="num">− {formatMoney(totals.paymentDiscount)}</dd></div>
             <div className={styles.bold}><dt>Subtotal</dt><dd className="num">{formatMoney(totals.subtotal)}</dd></div>
             {extra && <div><dt>Descuento extra ({extra.name})</dt><dd className="num">− {formatMoney(totals.extraDiscount)}</dd></div>}
             {totals.shipping > 0 && <div><dt>Envío</dt><dd className="num">+ {formatMoney(totals.shipping)}</dd></div>}
             {totals.homeService > 0 && <div><dt>Subida al domicilio</dt><dd className="num">+ {formatMoney(totals.homeService)}</dd></div>}
+            {hasGifts && <div><dt>Gift cards</dt><dd className="num">− {formatMoney(giftValue)}</dd></div>}
           </dl>
         )}
         {totals && exchange && (
@@ -390,8 +401,8 @@ export default function PaymentBox({
 
       <div className={styles.payFooter}>
         <div className={styles.totalRow}>
-          <span>{exchange ? (net < 0 ? 'A devolver' : 'A cobrar') : directorio ? 'Total (no se cobra)' : 'Total'}</span>
-          <strong className={`${styles.total} num`}>{totals ? formatMoney(exchange ? Math.abs(net) : totals.total) : '—'}</strong>
+          <span>{exchange ? (net < 0 ? 'A devolver' : 'A cobrar') : directorio ? 'Total (no se cobra)' : hasGifts ? 'A cobrar' : 'Total'}</span>
+          <strong className={`${styles.total} num`}>{totals ? formatMoney(exchange ? Math.abs(net) : hasGifts ? due : totals.total) : '—'}</strong>
         </div>
         {confirmError && (
           <div className={styles.confirmError} role="alert">

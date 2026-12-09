@@ -59,6 +59,10 @@ export function saleReceiptHtml(order, ctx) {
     sums.push(row(t.net < 0 ? 'A favor del cliente' : 'Diferencia', formatMoney(Math.abs(t.net ?? 0)), 'total'));
   } else {
     sums.push(row('TOTAL', formatMoney(t.total), 'total'));
+    if (t.giftValue > 0) {
+      (order.giftCards ?? []).forEach((g) => sums.push(row(`Gift card ${esc(g.code)}`, `− ${formatMoney(g.amount)}`)));
+      sums.push(row('A pagar', formatMoney(t.collect ?? t.total - t.giftValue), 'total'));
+    }
   }
   const collect = t.collect ?? t.total ?? 0;
   const payments = (order.payments ?? []).map((p) => row(esc(ctx.methodLabel(p)), formatMoney(p.amount ?? collect))).join('');
