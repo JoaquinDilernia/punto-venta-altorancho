@@ -129,3 +129,6 @@
   .qty :global(.btn) { width: 32px; font-size: 16px; }
   .barTotal { font-size: 26px; }
 }
+
+/* Botón "+ Artículo varios" arriba del buscador de productos. */
+.variosRow { display: flex; justify-content: flex-end; margin-bottom: var(--s-3); }

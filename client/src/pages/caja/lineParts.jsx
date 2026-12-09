@@ -3,6 +3,7 @@ import { DELIVERY_LABELS, ORIGIN_LABELS, formatMoney } from '../../lib/labels.js
 import { Chip, Notice } from '../../components/ui.jsx';
 import StockBadges from '../../components/StockBadges.jsx';
 import LineEditor, { availableFor, defaultLineValue } from '../../components/LineEditor.jsx';
+import VariosFields, { VARIOS_SKU, VARIOS_TITLE, variosValueOf, variosErrors, variosBody } from '../../components/VariosFields.jsx';
 import { KIND_LABELS } from '../../lib/returns.js';
 import styles from './caja.module.css';
 
@@ -35,16 +36,26 @@ export function DeliveryTags({ order }) {
   ));
 }
 
+// Edición de una línea: Artículo varios manda descripción, precio y cantidad; el resto, origen y entrega.
+export const lineEditBody = (line, v) => (line.custom
+  ? { description: v.description, price: v.price, qty: v.qty }
+  : { qty: v.qty, origin: v.origin, delivery: v.delivery, pickupLocalId: v.pickupLocalId, toManufacture: v.toManufacture === true });
+
 export const lineBody = (v) => ({
   productId: v.productId, qty: v.qty, origin: v.origin, delivery: v.delivery, pickupLocalId: v.pickupLocalId, toManufacture: v.toManufacture === true,
 });
 
-// Diálogo para agregar un producto (con `product`) o editar una línea (con `line`).
-// Los errores del servidor se muestran adentro sin perder lo elegido.
-export function LineDialog({ product, line, locales, ownLocalId, onConfirm, onClose }) {
-  const [value, setValue] = useState(() => (product
-    ? defaultLineValue(product.stock)
-    : { qty: line.qty, origin: line.origin, delivery: line.delivery, pickupLocalId: line.pickupLocalId ?? null, toManufacture: line.toManufacture === true }));
+// Diálogo para agregar un producto (con `product`), un Artículo varios (con
+// `varios`) o editar una línea (con `line`; la de Artículo varios edita
+// descripción, precio y cantidad). Los errores del servidor se muestran
+// adentro sin perder lo elegido.
+export function LineDialog({ product, line, varios = false, locales, ownLocalId, onConfirm, onClose }) {
+  const custom = varios || line?.custom === true;
+  const [value, setValue] = useState(() => {
+    if (custom) return variosValueOf(line);
+    if (product) return defaultLineValue(product.stock);
+    return { qty: line.qty, origin: line.origin, delivery: line.delivery, pickupLocalId: line.pickupLocalId ?? null, toManufacture: line.toManufacture === true };
+  });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -54,24 +65,29 @@ export function LineDialog({ product, line, locales, ownLocalId, onConfirm, onCl
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const missingLocal = value.delivery === 'retira_otro_local' && !value.pickupLocalId;
+  const missingLocal = !custom && value.delivery === 'retira_otro_local' && !value.pickupLocalId;
   const noStock = Boolean(product) && availableFor(product.stock, value.origin) === 0;
 
   async function confirm() {
+    if (custom) {
+      const errors = variosErrors(value);
+      if (errors.length) { setError(errors.join('. ')); return; }
+    }
     setSaving(true);
     setError('');
     try {
-      await onConfirm({ ...value, pickupLocalId: value.delivery === 'retira_otro_local' ? value.pickupLocalId : null });
+      await onConfirm(custom ? variosBody(value) : { ...value, pickupLocalId: value.delivery === 'retira_otro_local' ? value.pickupLocalId : null });
     } catch (err) {
       setError(err.message);
       setSaving(false);
     }
   }
 
-  const shown = product ?? line;
+  const shown = custom ? { sku: VARIOS_SKU, name: VARIOS_TITLE } : product ?? line;
+  const adding = Boolean(product) || varios;
   return (
     <div className={styles.backdrop} onClick={onClose}>
-      <div className={styles.dialog} role="dialog" aria-modal="true" aria-label={product ? 'Agregar producto' : 'Editar línea'} onClick={(e) => e.stopPropagation()}>
+      <div className={styles.dialog} role="dialog" aria-modal="true" aria-label={adding ? (custom ? 'Agregar artículo varios' : 'Agregar producto') : 'Editar línea'} onClick={(e) => e.stopPropagation()}>
         <div className={styles.dialogHead}>
           <div>
             <p className={styles.muted}>{shown.sku}</p>
@@ -80,14 +96,18 @@ export function LineDialog({ product, line, locales, ownLocalId, onConfirm, onCl
           <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Cerrar">×</button>
         </div>
         <div className={styles.dialogBody}>
-          {product && <StockBadges stock={product.stock} />}
-          <LineEditor stock={product?.stock ?? null} locales={locales} ownLocalId={ownLocalId} value={value} onChange={setValue} />
+          {custom ? <VariosFields value={value} onChange={setValue} autoFocus /> : (
+            <>
+              {product && <StockBadges stock={product.stock} />}
+              <LineEditor stock={product?.stock ?? null} locales={locales} ownLocalId={ownLocalId} value={value} onChange={setValue} />
+            </>
+          )}
           <Notice kind="error">{noStock ? 'Sin stock disponible en ninguna ubicación' : error}</Notice>
         </div>
         <div className={styles.dialogActions}>
           <button type="button" className="btn btn-secondary btn-lg" onClick={onClose}>Cancelar</button>
           <button type="button" className="btn btn-primary btn-lg" onClick={confirm} disabled={saving || missingLocal || noStock}>
-            {saving ? 'Guardando…' : product ? 'Agregar' : 'Guardar'}
+            {saving ? 'Guardando…' : adding ? 'Agregar' : 'Guardar'}
           </button>
         </div>
       </div>
@@ -123,7 +143,7 @@ export function LineRow({ line, localName, busy, onlyLine, readOnly, onQty, onEd
             <button type="button" className="btn btn-secondary btn-sm" aria-label="Más" disabled={busy} onClick={() => onQty(line, line.qty + 1)}>+</button>
           </div>
           <strong className={`${styles.lineTotal} num`}>{formatMoney(line.basePrice * line.qty)}</strong>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onEdit(line)}>Origen y entrega</button>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => onEdit(line)}>{line.custom ? 'Editar' : 'Origen y entrega'}</button>
           <button type="button" className="btn btn-danger btn-sm" disabled={busy || onlyLine} title={onlyLine ? 'Es la última línea: no se puede quitar' : undefined} onClick={() => onRemove(line)}>Quitar</button>
         </div>
       )}
