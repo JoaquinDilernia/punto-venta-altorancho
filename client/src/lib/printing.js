@@ -61,6 +61,7 @@ export function saleReceiptHtml(order, ctx) {
     sums.push(row('TOTAL', formatMoney(t.total), 'total'));
     if (t.giftValue > 0) {
       (order.giftCards ?? []).forEach((g) => sums.push(row(`Gift card ${esc(g.code)}`, `− ${formatMoney(g.amount)}`)));
+      if (t.giftRounding > 0) sums.push(row('Redondeo', `− ${formatMoney(t.giftRounding)}`));
       sums.push(row('A pagar', formatMoney(t.collect ?? t.total - t.giftValue), 'total'));
     }
   }

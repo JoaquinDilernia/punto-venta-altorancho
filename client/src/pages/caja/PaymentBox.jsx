@@ -383,6 +383,7 @@ export default function PaymentBox({
             {totals.shipping > 0 && <div><dt>Envío</dt><dd className="num">+ {formatMoney(totals.shipping)}</dd></div>}
             {totals.homeService > 0 && <div><dt>Subida al domicilio</dt><dd className="num">+ {formatMoney(totals.homeService)}</dd></div>}
             {hasGifts && <div><dt>Gift cards</dt><dd className="num">− {formatMoney(giftValue)}</dd></div>}
+            {totals.giftRounding > 0 && <div><dt>Redondeo del descuento</dt><dd className="num">− {formatMoney(totals.giftRounding)}</dd></div>}
           </dl>
         )}
         {totals && exchange && (
