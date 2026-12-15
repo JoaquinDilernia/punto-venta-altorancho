@@ -48,6 +48,7 @@ export default function LocalesView() {
       returnDestinations: (l.returnDestinations ?? []).map((d) => ({ ...d, transferToLocationId: d.transferToLocationId ?? null })),
       returnPickingTypeId: l.returnPickingTypeId == null ? '' : String(l.returnPickingTypeId),
       internalPickingTypeId: l.internalPickingTypeId == null ? '' : String(l.internalPickingTypeId),
+      mpStoreId: l.mpStoreId ?? '',
     });
   }
   const set = (key) => (value) => setEditing((f) => ({ ...f, [key]: value }));
@@ -76,6 +77,7 @@ export default function LocalesView() {
         method: 'PUT',
         body: { name: name.trim(), address: address.trim(), warehouseId, stockLocationId, exhibicionLocationId, teamId, invoiceJournalId, internalInvoiceJournalId, cashJournalId, internalCashJournalId, active,
           returnDestinations, returnPickingTypeId: numOrNull(editing.returnPickingTypeId), internalPickingTypeId: numOrNull(editing.internalPickingTypeId),
+          mpStoreId: String(editing.mpStoreId ?? '').trim() || null,
         },
       });
       setSaved(`Local ${name.trim()} guardado.`);
@@ -170,6 +172,10 @@ export default function LocalesView() {
           <label className="field">
             <span className="field-label">Tipo de transferencia interna (id de Odoo)</span>
             <input className="input num" inputMode="numeric" value={editing.internalPickingTypeId} onChange={(e) => set('internalPickingTypeId')(e.target.value)} />
+          </label>
+          <label className="field">
+            <span className="field-label">Local del posnet en Mercado Pago (store_id)</span>
+            <input className="input num" inputMode="numeric" value={editing.mpStoreId} onChange={(e) => set('mpStoreId')(e.target.value)} />
           </label>
           <Check label="Local activo" checked={editing.active} onChange={set('active')} />
         </Drawer>

@@ -20,6 +20,8 @@ import styles from './caja.module.css';
 
 const hasOdoo = (o) => Boolean(o.odooOrderId || o.odooOrders?.length);
 const CASH_CLOSED = 'caja del local está cerrada';
+// El servidor no confirma una transferencia que no aparece en Mercado Pago sin que la caja lo acepte.
+const PENDING_TRANSFER = 'La transferencia todavía no está acreditada en Mercado Pago';
 
 // ---- Borradores de cliente y envío (se guardan con un botón) ----
 const customerDraft = (c) => ({
@@ -151,6 +153,8 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
   const [annul, setAnnul] = useState(null); // null | { reason }
   const [holderReason, setHolderReason] = useState(null);
   const [refundPending, setRefundPending] = useState(false);
+  const [mpChecking, setMpChecking] = useState(false);
+  const [pendingTransfer, setPendingTransfer] = useState(null); // null | { withInvoice }
   const [autoPrint, setAutoPrintState] = useState(getAutoPrint);
   const seq = useRef(0);
   const autoInvoice = useRef(false);
@@ -295,7 +299,9 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
   const saveNotes = () => patch({ notes });
 
   // `withInvoice`: botón elegido (con / sin factura); undefined = reintento, sigue lo guardado.
-  async function confirm(withInvoice) {
+  // `acceptPendingTransfer`: la caja aceptó confirmar con la transferencia pendiente de acreditación.
+  async function confirm(withInvoice, { acceptPendingTransfer = false } = {}) {
+    setPendingTransfer(null);
     setConfirming(true);
     setConfirmingWith(withInvoice ?? null);
     setConfirmError(null);
@@ -304,11 +310,16 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
       if (withInvoice !== undefined && Boolean(order.wantsInvoice) !== withInvoice) {
         await api(`/orders/${orderId}`, { method: 'PATCH', body: { wantsInvoice: withInvoice } });
       }
-      await api(`/orders/${orderId}/confirm`, { method: 'POST' });
+      await api(`/orders/${orderId}/confirm`, { method: 'POST', body: acceptPendingTransfer ? { acceptPendingTransfer: true } : {} });
       const res = await load();
       onChanged?.();
       if (autoPrint && res?.order?.status === 'confirmado') printSaleDocs(res.order, printCtx).catch(() => {});
     } catch (err) {
+      if (!acceptPendingTransfer && err.message === PENDING_TRANSFER) {
+        setPendingTransfer({ withInvoice });
+        await load();
+        return;
+      }
       // 409: no se pudo reclamar el pedido (p. ej. caja cerrada); 502: falló Odoo.
       setConfirmError({ message: err.message, cashClosed: err.status === 409 && err.message.includes(CASH_CLOSED) });
       await load(); // puede haber quedado en estado "error" con su detalle
@@ -316,6 +327,20 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
     } finally {
       setConfirming(false);
       setConfirmingWith(null);
+    }
+  }
+
+  // "Buscar en Mercado Pago": el servidor consulta y guarda el estado en order.mp.
+  async function checkMp() {
+    setMpChecking(true);
+    setPayError('');
+    try {
+      await api(`/orders/${orderId}/mp-check`, { method: 'POST' });
+    } catch (err) {
+      setPayError(err.message);
+    } finally {
+      await load();
+      setMpChecking(false);
     }
   }
 
@@ -608,6 +633,8 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
           confirmingWith={confirmingWith}
           onGoCash={onGoCash}
           invoiceHint={invoiceHint}
+          onCheckMp={draftStatus ? checkMp : null}
+          mpChecking={mpChecking}
         >
           {editable && net != null && net < 0 && (
             <RefundBox
@@ -622,6 +649,23 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
           )}
         </PaymentBox>
       </div>
+
+      {pendingTransfer && (
+        <div className={styles.backdrop} onClick={() => setPendingTransfer(null)}>
+          <div className={styles.dialog} role="alertdialog" aria-modal="true" aria-label="Transferencia pendiente de acreditación" onClick={(e) => e.stopPropagation()}>
+            <div className={styles.dialogHead}>
+              <h2 className={styles.dialogTitle}>Transferencia pendiente de acreditación</h2>
+            </div>
+            <div className={styles.dialogBody}>
+              <p>La transferencia todavía no aparece en Mercado Pago. ¿Confirmar igual como pendiente de acreditación? No se entrega hasta que se acredite.</p>
+            </div>
+            <div className={styles.dialogActions}>
+              <button type="button" className="btn btn-secondary" onClick={() => setPendingTransfer(null)}>Volver</button>
+              <button type="button" className="btn btn-primary" autoFocus onClick={() => confirm(pendingTransfer.withInvoice, { acceptPendingTransfer: true })}>Confirmar como pendiente</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {dialog && (
         <LineDialog
