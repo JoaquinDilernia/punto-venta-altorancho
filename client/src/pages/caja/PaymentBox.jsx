@@ -11,6 +11,9 @@ const SPLIT_WARNING = 'Con pago dividido se aplica el menor descuento de los med
 const CONFIRM_NOUN = { venta: 'venta', cambio: 'cambio', devolucion: 'devolución' };
 const CASH_ONLY_METHODS = ['efectivo', 'efectivo_usd'];
 const NO_FX = 'No hay cotización del dólar de hoy';
+// Transferencia se puede repetir en el pago dividido (el cliente transfiere en
+// partes). Los medios con detalle (cuotas) también, con otro detalle.
+const TRANSFER_METHOD_ID = 'transferencia';
 
 // Efectivo USD se compara por `usd`: los pesos (`amount`) los fija el servidor al confirmar.
 const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.usd != null ? null : p.amount ?? null, withOp ? p.operationNumber ?? null : null, p.usd ?? null]));
@@ -36,13 +39,15 @@ function OperationInput({ method, value, onChange, onCommit, disabled, small = f
 }
 const pct = (n) => `${String(n).replace('.', ',')} %`;
 
-function MethodSelect({ methods, row, onChange, disabled }) {
+// `taken`: medios ya elegidos en las otras filas (no se ofrecen salvo los repetibles).
+function MethodSelect({ methods, row, taken, onChange, disabled }) {
   const method = methods.find((m) => m.id === row.methodId);
+  const offered = methods.filter((m) => m.id === row.methodId || m.id === TRANSFER_METHOD_ID || m.details?.length > 0 || !taken.has(m.id));
   return (
     <>
       <select className="select select-sm" aria-label="Medio de pago" value={row.methodId} disabled={disabled} onChange={(e) => onChange({ methodId: e.target.value, detailId: '', operationNumber: '' })}>
         <option value="">Medio…</option>
-        {methods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        {offered.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
       {method?.details?.length > 0 && (
         <select className="select select-sm" aria-label="Detalle del medio de pago" value={row.detailId} disabled={disabled} onChange={(e) => onChange({ detailId: e.target.value })}>
@@ -402,7 +407,7 @@ export default function PaymentBox({
                   <p className={styles.hint}>El total se recalcula al aplicar: con pago dividido vale el menor descuento</p>
                   {rows.map((r, i) => (
                     <div key={i} className={styles.splitRow}>
-                      <MethodSelect methods={methods} row={r} disabled={payDisabled} onChange={(change) => changeRowMethod(i, change)} />
+                      <MethodSelect methods={methods} row={r} taken={new Set(rows.filter((_, idx) => idx !== i).map((x) => x.methodId))} disabled={payDisabled} onChange={(change) => changeRowMethod(i, change)} />
                       <input className="input input-sm num" inputMode="decimal" aria-label={isUsd(r.methodId) ? 'Monto (US$)' : 'Monto'} placeholder={isUsd(r.methodId) ? 'Monto (US$)' : 'Monto'} value={r.amount} disabled={payDisabled} onChange={(e) => setRow(i, { amount: e.target.value })} />
                       {isUsd(r.methodId) && <span className={`${styles.hint} num`}>{rate ? `= ${formatMoney(rowPesos(r))}` : 'Sin cotización'}</span>}
                       <OperationInput small method={methodById.get(r.methodId)} value={r.operationNumber} disabled={payDisabled} onChange={(v) => setRow(i, { operationNumber: v })} />
@@ -463,11 +468,11 @@ export default function PaymentBox({
           <section className={styles.paySection}>
             <h3 className={styles.sectionLabel}>Medio de pago</h3>
             {saved.length === 0 && <p className={styles.hint}>{directorio ? 'Directorio: no se cobra' : exchange ? 'Sin cobro' : 'Sin datos de pago'}</p>}
-            {saved.map((p) => {
+            {saved.map((p, i) => {
               const m = methodById.get(p.methodId);
               const d = m?.details?.find((x) => x.id === p.detailId);
               return (
-                <p key={`${p.methodId}:${p.detailId ?? ''}`} className={styles.payLine}>
+                <p key={`${p.methodId}:${p.detailId ?? ''}:${i}`} className={styles.payLine}>
                   <span>{m?.label ?? p.methodId}{d ? ` · ${d.label}` : ''}{p.usd != null ? ` · ${formatUsd(p.usd)}` : ''}{p.change > 0 ? ` · vuelto ${formatMoney(p.change)}` : ''}</span>
                   {p.amount != null && <strong className="num">{formatMoney(p.amount)}</strong>}
                 </p>
