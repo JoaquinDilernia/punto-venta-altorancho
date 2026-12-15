@@ -15,6 +15,12 @@ export const AFIP_LABELS = {
 
 const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 });
 export const formatMoney = (n) => money.format(n ?? 0);
+// Dólares: "US$ 40" o "US$ 30,03" (con centavos solo si los hay).
+const dollars = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
+const dollarsCents = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const formatUsd = (n) => `US$ ${(Number.isInteger(n ?? 0) ? dollars : dollarsCents).format(n ?? 0)}`;
+// Día de una cotización ('2026-12-09') como "09/12".
+export const fxDay = (date) => String(date ?? '').slice(5, 10).split('-').reverse().join('/');
 
 // Precio con el descuento de un medio de pago (informativo para el vendedor).
 export const priceWith = (price, pct) => Math.round(price * (1 - pct / 100) * 100) / 100;

@@ -20,4 +20,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// Cotización del dólar blue del día: { date, rate, compra, venta, source, ... }; 503 si no hay.
+export const getFxToday = () => api('/fx/today');
+
 export const productImageUrl = (templateId) => `${API}/products/${templateId}/image`;
