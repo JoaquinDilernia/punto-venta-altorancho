@@ -1,0 +1,253 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../../lib/api.js';
+import { formatMoney } from '../../lib/labels.js';
+import { formatDateTime, formatTime } from '../../lib/format.js';
+import { Chip, EmptyState, Notice } from '../../components/ui.jsx';
+import { useApiData } from './adminParts.jsx';
+import styles from './admin.module.css';
+
+// Cobros de Mercado Pago que el cruce automático no cerró, y pagos del posnet
+// sin venta del POS. Lo verificado se concilia solo: acá queda lo dudoso.
+const TABS = [
+  { value: 'dudoso', label: 'Dudosos' },
+  { value: 'no_encontrado', label: 'No encontrados' },
+  { value: 'devuelto', label: 'Devueltos' },
+  { value: 'pendiente', label: 'Pendientes' },
+  { value: 'sobrantes', label: 'Sobrantes del posnet' },
+];
+const STATUS = {
+  dudoso: { label: 'Dudoso', tone: 'sent' },
+  no_encontrado: { label: 'No encontrado', tone: 'removed' },
+  devuelto: { label: 'Devuelto en Mercado Pago', tone: 'removed' },
+  pendiente: { label: 'Pendiente', tone: 'pending' },
+};
+const EMPTY = {
+  dudoso: ['No hay cobros dudosos', 'Cuando un cobro tenga más de un pago posible en Mercado Pago, aparece acá para elegirlo.'],
+  no_encontrado: ['No hay cobros sin encontrar', 'Acá aparecen las transferencias que vencieron sin acreditarse y los cobros del posnet sin movimiento.'],
+  devuelto: ['No hay cobros devueltos', 'Acá aparecen los pagos que figuran devueltos o cancelados en Mercado Pago.'],
+  pendiente: ['No hay cobros pendientes', 'Las transferencias sin acreditar se siguen buscando solas cada 15 minutos.'],
+};
+
+// Hoy en Argentina como AAAA-MM-DD.
+const todayArt = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
+
+// Carga una lista con `path`; sólo vale la última respuesta. Sin path, vacía.
+function useList(path) {
+  const [state, setState] = useState({ items: [], error: '', loading: false });
+  const seq = useRef(0);
+  const load = useCallback(async () => {
+    const id = ++seq.current;
+    if (!path) { setState({ items: [], error: '', loading: false }); return; }
+    setState((s) => ({ ...s, loading: true, error: '' }));
+    try {
+      const items = await api(path);
+      if (id === seq.current) setState({ items: Array.isArray(items) ? items : [], error: '', loading: false });
+    } catch (err) {
+      if (id === seq.current) setState({ items: [], error: err.message, loading: false });
+    }
+  }, [path]);
+  useEffect(() => { load(); }, [load]);
+  return { ...state, reload: load };
+}
+
+function Actions({ issue, onDone }) {
+  const [paymentId, setPaymentId] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const base = `/admin/mp/${encodeURIComponent(issue.orderId)}`;
+
+  async function run(kind, path, body, message) {
+    setBusy(kind);
+    setError('');
+    try {
+      await api(path, { method: 'POST', body });
+      onDone(message);
+    } catch (err) {
+      setError(err.message);
+      setBusy('');
+    }
+  }
+  const assign = (id, kind = `assign-${id}`) => run(kind, `${base}/assign`, { key: issue.key, paymentId: id }, `Pago ${id} asignado a ${issue.number}: queda verificado y se concilia solo.`);
+  const submitManual = (e) => {
+    e.preventDefault();
+    const id = paymentId.replace(/\D/g, '');
+    if (!id) { setError('Escribí el número de operación de Mercado Pago'); return; }
+    assign(id, 'manual');
+  };
+  const submitResolve = (e) => {
+    e.preventDefault();
+    if (!reason.trim()) { setError('Escribí el motivo'); return; }
+    run('resolve', `${base}/resolve`, { key: issue.key, reason: reason.trim() }, `Cobro de ${issue.number} marcado como resuelto.`);
+  };
+  const candidates = issue.candidates ?? [];
+
+  return (
+    <div className={styles.creditDetail}>
+      {issue.mp?.status === 'dudoso' && (
+        <>
+          <strong>Pagos posibles en Mercado Pago</strong>
+          {candidates.length === 0 && <p className={styles.muted}>Los pagos posibles ya quedaron asignados a otras ventas. Cargá el número de operación a mano o marcalo como resuelto.</p>}
+          {candidates.length > 0 && (
+            <ul className={styles.creditMoves}>
+              {candidates.map((c) => (
+                <li key={c.id}>
+                  <span>
+                    <strong className="num">{c.amount != null ? formatMoney(c.amount) : '—'}</strong>
+                    <span className={styles.muted}> · {c.createdAt ? formatDateTime(c.createdAt) : 'sin datos'} · pagador {c.payerDoc || 'sin documento'} · op. {c.id}</span>
+                  </span>
+                  <button type="button" className="btn btn-primary btn-sm" disabled={!!busy} onClick={() => assign(c.id)}>
+                    {busy === `assign-${c.id}` ? 'Asignando…' : 'Asignar'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+      <div className={styles.grid2}>
+        <form className={styles.destBox} onSubmit={submitManual}>
+          <strong>Asignar un pago a mano</strong>
+          <label className="field">
+            <span className="field-label">Número de operación de Mercado Pago</span>
+            <input className="input" inputMode="numeric" value={paymentId} onChange={(e) => setPaymentId(e.target.value)} />
+          </label>
+          <div><button type="submit" className="btn btn-secondary" disabled={!!busy}>{busy === 'manual' ? 'Asignando…' : 'Asignar'}</button></div>
+        </form>
+        <form className={styles.destBox} onSubmit={submitResolve}>
+          <strong>Marcar resuelto</strong>
+          <label className="field">
+            <span className="field-label">Motivo *</span>
+            <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ej.: pagó en efectivo" />
+          </label>
+          <div><button type="submit" className="btn btn-secondary" disabled={!!busy}>{busy === 'resolve' ? 'Guardando…' : 'Marcar resuelto'}</button></div>
+        </form>
+      </div>
+      <p className={styles.hint}>Marcar resuelto no concilia nada en Odoo: el cobro sale de esta lista.</p>
+      <Notice kind="error">{error}</Notice>
+    </div>
+  );
+}
+
+function IssuesTable({ issues, localName, onDone }) {
+  const [openId, setOpenId] = useState(null);
+  return (
+    <div className={styles.tableWrap}>
+      <table className={`${styles.table} ${styles.clickable}`}>
+        <thead>
+          <tr><th>Venta</th><th>Local</th><th>Cliente</th><th>Teléfono</th><th>Cobro</th><th className={styles.right}>Monto</th><th>Estado</th></tr>
+        </thead>
+        <tbody>
+          {issues.flatMap((i) => {
+            const id = `${i.orderId}|${i.key}`;
+            const open = openId === id;
+            const toggle = () => setOpenId(open ? null : id);
+            const st = STATUS[i.mp?.status] ?? { label: i.mp?.status, tone: 'neutral' };
+            return [
+              <tr key={id} tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={(e) => { if (e.key === 'Enter') toggle(); }}>
+                <td><strong>{i.number}</strong><div className={styles.muted}>{formatDateTime(i.date)}</div></td>
+                <td>{localName(i.localId)}</td>
+                <td className={styles.wrapCell}>{i.customer?.name || '—'}<div className={`${styles.muted} num`}>{i.customer?.docNumber}</div></td>
+                <td className="num">{i.customer?.phone ? <a href={`tel:${i.customer.phone}`} onClick={(e) => e.stopPropagation()}>{i.customer.phone}</a> : '—'}</td>
+                <td>{i.label}{i.mp?.deadline ? <div className={styles.muted}>Plazo: {formatDateTime(i.mp.deadline)}</div> : null}</td>
+                <td className={`${styles.right} num`}>{formatMoney(i.amount)}</td>
+                <td><Chip tone={st.tone}>{st.label}</Chip>{i.mp?.paymentId ? <div className={`${styles.muted} num`}>op. {i.mp.paymentId}</div> : null}</td>
+              </tr>,
+              open && (
+                <tr key={`${id}-detail`}>
+                  <td colSpan={7}><Actions issue={i} onDone={(msg) => { setOpenId(null); onDone(msg); }} /></td>
+                </tr>
+              ),
+            ];
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SurplusTable({ payments }) {
+  const total = payments.reduce((s, p) => s + (p.amount ?? 0), 0);
+  return (
+    <div className={styles.tableWrap}>
+      <table className={styles.table}>
+        <thead>
+          <tr><th>Hora</th><th>N° de operación</th><th>Pagador</th><th className={styles.right}>Monto</th></tr>
+        </thead>
+        <tbody>
+          {payments.map((p) => (
+            <tr key={p.id}>
+              <td className="num">{formatTime(p.createdAt)}</td>
+              <td className="num">{p.id}</td>
+              <td className="num">{p.payerDoc || '—'}</td>
+              <td className={`${styles.right} num`}>{formatMoney(p.amount)}</td>
+            </tr>
+          ))}
+          <tr>
+            <td colSpan={3}><strong>Total sin venta en el POS</strong></td>
+            <td className={`${styles.right} num`}><strong>{formatMoney(total)}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function MpView() {
+  const locales = useApiData('/admin/locales');
+  const [localId, setLocalId] = useState('');
+  const [tab, setTab] = useState('dudoso');
+  const [date, setDate] = useState(todayArt);
+  const [saved, setSaved] = useState('');
+  const surplus = tab === 'sobrantes';
+
+  const issuesPath = surplus ? null : `/admin/mp?status=${tab}${localId ? `&localId=${encodeURIComponent(localId)}` : ''}`;
+  const surplusPath = surplus && localId && date ? `/admin/mp/surplus?localId=${encodeURIComponent(localId)}&date=${date}` : null;
+  const list = useList(issuesPath ?? surplusPath);
+
+  const activeLocales = (locales.data ?? []).filter((l) => l.active !== false);
+  const localName = (id) => locales.data?.find((l) => l.id === id)?.name ?? id ?? '—';
+  const [emptyTitle, emptyText] = EMPTY[tab] ?? [];
+
+  return (
+    <div className={styles.view}>
+      <header className={styles.viewHead}>
+        <h1 className={styles.viewTitle}>Mercado Pago</h1>
+        <div className={styles.toolbar}>
+          <select className="select" aria-label="Local" value={localId} onChange={(e) => setLocalId(e.target.value)}>
+            <option value="">{surplus ? 'Elegí el local' : 'Todos los locales'}</option>
+            {activeLocales.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </select>
+          {surplus && <input className="input" type="date" aria-label="Día" value={date} max={todayArt()} onChange={(e) => setDate(e.target.value)} />}
+          <button type="button" className="btn btn-secondary" onClick={list.reload} disabled={list.loading}>Actualizar</button>
+        </div>
+      </header>
+
+      <div className={styles.filters}>
+        {TABS.map((t) => (
+          <button key={t.value} type="button" className={`${styles.filter} ${tab === t.value ? styles.filterOn : ''}`} aria-pressed={tab === t.value} onClick={() => { setSaved(''); setTab(t.value); }}>{t.label}</button>
+        ))}
+      </div>
+
+      {surplus && <p className={styles.hint}>Pagos aprobados del posnet del local en ese día que no quedaron ligados a ninguna venta del POS. Es informativo.</p>}
+      <Notice kind="error">{list.error || locales.error}</Notice>
+      <Notice kind="success" onClose={saved ? () => setSaved('') : undefined}>{saved}</Notice>
+      {list.loading && <p className={styles.muted}>Cargando…</p>}
+
+      {!list.loading && !list.error && surplus && !localId && (
+        <EmptyState title="Elegí un local">Los sobrantes se ven de a un local y un día.</EmptyState>
+      )}
+      {!list.loading && !list.error && surplus && localId && list.items.length === 0 && (
+        <EmptyState title="No hay sobrantes ese día">Todos los pagos del posnet de ese día tienen su venta en el POS.</EmptyState>
+      )}
+      {!list.loading && !list.error && !surplus && list.items.length === 0 && (
+        <EmptyState title={emptyTitle}>{emptyText}</EmptyState>
+      )}
+
+      {!surplus && list.items.length > 0 && (
+        <IssuesTable issues={list.items} localName={localName} onDone={(msg) => { setSaved(msg); list.reload(); }} />
+      )}
+      {surplus && list.items.length > 0 && <SurplusTable payments={list.items} />}
+    </div>
+  );
+}
