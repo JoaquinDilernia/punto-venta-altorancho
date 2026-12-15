@@ -32,22 +32,25 @@ const EMPTY = {
 const todayArt = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' }).format(new Date());
 
 // Carga una lista con `path`; sólo vale la última respuesta. Sin path, vacía.
+// Las filas son del path con que se cargaron: al cambiar de pestaña o de local
+// no se muestran las de antes (ni se suman como sobrantes) mientras carga.
 function useList(path) {
-  const [state, setState] = useState({ items: [], error: '', loading: false });
+  const [state, setState] = useState({ path: null, items: [], error: '', loading: false });
   const seq = useRef(0);
   const load = useCallback(async () => {
     const id = ++seq.current;
-    if (!path) { setState({ items: [], error: '', loading: false }); return; }
-    setState((s) => ({ ...s, loading: true, error: '' }));
+    if (!path) { setState({ path: null, items: [], error: '', loading: false }); return; }
+    setState((s) => (s.path === path ? { ...s, loading: true, error: '' } : { path, items: [], error: '', loading: true }));
     try {
       const items = await api(path);
-      if (id === seq.current) setState({ items: Array.isArray(items) ? items : [], error: '', loading: false });
+      if (id === seq.current) setState({ path, items: Array.isArray(items) ? items : [], error: '', loading: false });
     } catch (err) {
-      if (id === seq.current) setState({ items: [], error: err.message, loading: false });
+      if (id === seq.current) setState({ path, items: [], error: err.message, loading: false });
     }
   }, [path]);
   useEffect(() => { load(); }, [load]);
-  return { ...state, reload: load };
+  const current = state.path === path;
+  return { items: current ? state.items : [], error: current ? state.error : '', loading: current ? state.loading : Boolean(path), reload: load };
 }
 
 function Actions({ issue, onDone }) {

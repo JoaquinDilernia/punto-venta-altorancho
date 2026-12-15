@@ -633,7 +633,7 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
           confirmingWith={confirmingWith}
           onGoCash={onGoCash}
           invoiceHint={invoiceHint}
-          onCheckMp={draftStatus ? checkMp : null}
+          onCheckMp={draftStatus && config.settings?.mpVerify !== false ? checkMp : null}
           mpChecking={mpChecking}
         >
           {editable && net != null && net < 0 && (

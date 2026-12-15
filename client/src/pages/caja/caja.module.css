@@ -217,6 +217,8 @@
 .movement { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--s-3); padding: var(--s-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
 .movement .num { font-weight: 600; white-space: nowrap; }
 .movementType { padding: 2px 8px; border-radius: 6px; background: var(--wash-2); color: var(--ink-2); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.pendingTransfer { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); padding: var(--s-2) 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
+.pendingTransfer .num { font-weight: 600; white-space: nowrap; }
 .voided { color: var(--ink-3); }
 .voided .movementText, .voided .num { text-decoration: line-through; }
 .confirmBox { display: flex; flex-direction: column; gap: var(--s-3); padding: var(--s-4); border: 1.5px solid var(--removed); border-radius: var(--r-md); background: var(--removed-bg); animation: rise-in var(--t-med) var(--ease-out); }

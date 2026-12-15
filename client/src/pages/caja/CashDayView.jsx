@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '../../lib/api.js';
 import { formatMoney, formatUsd } from '../../lib/labels.js';
 import { formatDateTime, formatTime, round2 } from '../../lib/format.js';
-import { Notice } from '../../components/ui.jsx';
+import { Chip, Notice } from '../../components/ui.jsx';
 import { parseMoney } from './money.js';
 import styles from './caja.module.css';
 
@@ -140,6 +140,39 @@ function Movements({ movements, busy, voidId, onAskVoid, onVoid, onCancelVoid })
   );
 }
 
+// Transferencias del local que todavía no están acreditadas en Mercado Pago
+// (ventas confirmadas como pendientes): para llamar al cliente antes del plazo.
+const PENDING_TRANSFER_STATUS = {
+  pendiente: { tone: 'pending', label: 'Pendiente de acreditación' },
+  dudoso: { tone: 'sent', label: 'Dudosa' },
+  no_encontrado: { tone: 'removed', label: 'No encontrada' },
+};
+function PendingTransfers({ rows }) {
+  if (!rows?.length) return null;
+  return (
+    <section className={styles.card}>
+      <h2 className={styles.cardTitle}>Transferencias pendientes</h2>
+      <p className={styles.muted}>Ventas confirmadas con la transferencia sin acreditar en Mercado Pago. Si se pasa el plazo, llamá al cliente.</p>
+      <ul className={styles.movements}>
+        {rows.map((r) => {
+          const meta = PENDING_TRANSFER_STATUS[r.status] ?? { tone: 'neutral', label: r.status };
+          return (
+            <li key={`${r.orderId}:${r.key}`} className={styles.pendingTransfer}>
+              <Chip tone={meta.tone}>{meta.label}</Chip>
+              <span className={styles.movementText}>
+                <strong>{r.number}</strong> · {r.customer?.name || 'Sin nombre'}
+                {r.customer?.phone ? ` · ${r.customer.phone}` : ''}
+                <span className={styles.muted}>{r.label && r.label !== 'Transferencia' ? ` · ${r.label}` : ''}{r.deadline ? ` · Plazo: ${formatDateTime(r.deadline)}` : ''}</span>
+              </span>
+              <span className="num">{r.amount != null ? formatMoney(r.amount) : '—'}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 // Caja del día: abrir con el fondo, resumen por medio de pago, gastos / retiros /
 // dólares, observación y cierre contando el efectivo.
 export default function CashDayView({ config, scope, onChanged }) {
@@ -165,10 +198,15 @@ export default function CashDayView({ config, scope, onChanged }) {
   const notesDirty = useRef(false);
   const seq = useRef(0);
 
+  const [pendingTransfers, setPendingTransfers] = useState([]);
+
   const load = useCallback(async () => {
     const id = ++seq.current;
+    const qs = scope ? `?localId=${encodeURIComponent(scope)}` : '';
+    // Las transferencias pendientes no frenan la caja: si fallan, la lista queda como estaba.
+    api(`/orders/mp-pending${qs}`).then((rows) => { if (id === seq.current) setPendingTransfers(rows ?? []); }).catch(() => {});
     try {
-      const cur = await api(`/cash/current${scope ? `?localId=${encodeURIComponent(scope)}` : ''}`);
+      const cur = await api(`/cash/current${qs}`);
       if (id !== seq.current) return;
       setCurrent(cur);
       if (!notesDirty.current) setNotes(cur.session?.notes ?? '');
@@ -303,6 +341,7 @@ export default function CashDayView({ config, scope, onChanged }) {
       <header className={styles.viewHead}><h1 className={styles.viewTitle}>Caja del día</h1></header>
       <Notice kind="error">{error}</Notice>
       <Notice kind={notice.kind} onClose={notice.text ? () => setNotice({ kind: 'success', text: '' }) : undefined}>{notice.text}</Notice>
+      <PendingTransfers rows={pendingTransfers} />
 
       {closed && !session && (
         <section className={styles.card}>
