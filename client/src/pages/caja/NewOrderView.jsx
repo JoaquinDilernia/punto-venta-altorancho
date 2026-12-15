@@ -195,6 +195,7 @@ export default function NewOrderView({ config, localId, scope, onSubmitted }) {
                 key={cart.id}
                 value={customer}
                 onChange={updater(setCustomer)}
+                localId={scope ?? localId}
                 decoradorTagId={config.settings?.decoradorTagId}
                 directorioTagId={config.settings?.directorioTagId}
                 prefillDoc={holderDocsOf(returnLines)[0] ?? ''}

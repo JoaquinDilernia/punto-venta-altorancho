@@ -13,6 +13,10 @@ export const AFIP_LABELS = {
   exento: 'Exento (Factura B)', consumidor_final: 'Consumidor final (Factura B)',
 };
 
+// Provincia que se precarga al cliente según el local (código de Odoo):
+// Las Lomas (San Isidro) → Buenos Aires; Belgrano y Alcorta → CABA.
+export const DEFAULT_STATE_CODE_BY_LOCAL = { LL: 'B', BL: 'C', AL: 'C' };
+
 const money = new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 2 });
 export const formatMoney = (n) => money.format(n ?? 0);
 // Dólares: "US$ 40" o "US$ 30,03" (con centavos solo si los hay).

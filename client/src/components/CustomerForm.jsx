@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
-import { AFIP_LABELS } from '../lib/labels.js';
+import { AFIP_LABELS, DEFAULT_STATE_CODE_BY_LOCAL } from '../lib/labels.js';
 import { Chip, Notice } from './ui.jsx';
 import CreditBadge from './CreditBadge.jsx';
 import styles from './CustomerForm.module.css';
@@ -10,7 +10,19 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const EMPTY_CUSTOMER = {
   docNumber: '', name: '', phone: '', email: '', street: '', city: '', zip: '',
   afipResponsibility: null, fromArca: false, odooPartnerId: null, tagIds: [],
+  stateId: null, arcaStateId: null,
 };
+
+// Responsable inscripto o monotributista con CUIT: Factura A (igual que el backend).
+export const isFacturaA = (c) => String(c?.docNumber ?? '').replace(/\D/g, '').length === 11
+  && ['responsable_inscripto', 'monotributo'].includes(c?.afipResponsibility);
+
+// Provincias de Odoo: se piden una vez por sesión.
+let statesPromise = null;
+function loadStates() {
+  statesPromise ??= api('/customers/states').then((r) => r.states ?? []).catch((err) => { statesPromise = null; throw err; });
+  return statesPromise;
+}
 
 // Mismos mensajes que el backend (validateCustomer).
 export function customerErrors(c) {
@@ -23,6 +35,7 @@ export function customerErrors(c) {
   const email = c.email.trim();
   if (!email) errors.push('Falta el email del cliente');
   else if (!EMAIL_PATTERN.test(email)) errors.push('Email inválido');
+  if (!c.stateId) errors.push('Falta la provincia del cliente');
   return errors;
 }
 
@@ -34,16 +47,32 @@ export function customerErrors(c) {
 // `footer`: acciones al pie de la tarjeta (p. ej. Guardar cliente).
 // `decoradorTagId` / `directorioTagId`: etiquetas de Odoo que habilitan las
 // listas Decoradora y Directorio; si el cliente las tiene se ven como chip.
-export default function CustomerForm({ value, onChange, decoradorTagId, directorioTagId, prefillDoc = '', showCredit = false, afterDoc = null, footer = null }) {
+// `localId`: local de la venta; si el cliente no tiene provincia se precarga
+// la del local (DEFAULT_STATE_CODE_BY_LOCAL).
+export default function CustomerForm({ value, onChange, decoradorTagId, directorioTagId, localId = null, prefillDoc = '', showCredit = false, afterDoc = null, footer = null }) {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState({ kind: 'info', text: '' });
+  const [states, setStates] = useState([]);
+  const [statesError, setStatesError] = useState('');
   const prefilled = useRef('');
+
+  useEffect(() => {
+    let alive = true;
+    loadStates().then((s) => { if (alive) setStates(s); }).catch((err) => { if (alive) setStatesError(err.message); });
+    return () => { alive = false; };
+  }, []);
+
+  const defaultStateId = states.find((s) => s.code === DEFAULT_STATE_CODE_BY_LOCAL[localId])?.id ?? null;
+  // Sin provincia → la del local (también después de vaciar el cliente).
+  useEffect(() => {
+    if (!value.stateId && defaultStateId) onChange({ stateId: defaultStateId });
+  }, [value.stateId, defaultStateId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const doc = String(prefillDoc ?? '').replace(/\D/g, '');
     if (doc.length < 7 || prefilled.current === doc || value.docNumber.replace(/\D/g, '')) return;
     prefilled.current = doc;
-    onChange({ docNumber: doc, odooPartnerId: null, tagIds: [], fromArca: false, afipResponsibility: null });
+    onChange({ docNumber: doc, odooPartnerId: null, tagIds: [], fromArca: false, afipResponsibility: null, arcaStateId: null });
     lookup(doc);
   }, [prefillDoc]); // solo cuando cambia el documento a precargar
 
@@ -51,7 +80,7 @@ export default function CustomerForm({ value, onChange, decoradorTagId, director
 
   // Cambiar el documento invalida lo que vino de la búsqueda anterior.
   function setDoc(e) {
-    onChange({ docNumber: e.target.value, odooPartnerId: null, tagIds: [], fromArca: false, afipResponsibility: null });
+    onChange({ docNumber: e.target.value, odooPartnerId: null, tagIds: [], fromArca: false, afipResponsibility: null, arcaStateId: null });
     setNotice({ kind: 'info', text: '' });
   }
 
@@ -90,6 +119,9 @@ export default function CustomerForm({ value, onChange, decoradorTagId, director
             };
           }
         }
+        // Provincia: la de ARCA, si no la que tenía en Odoo, si no la que ya estaba (la del local).
+        fields.arcaStateId = arca?.stateId ?? null;
+        fields.stateId = arca?.stateId || odoo?.stateId || latest.stateId || null;
         return fields;
       });
       if (arcaError) setNotice({ kind: 'info', text: `ARCA no respondió (${arcaError}). Podés seguir cargando los datos a mano.` });
@@ -101,6 +133,8 @@ export default function CustomerForm({ value, onChange, decoradorTagId, director
     }
   }
 
+  // Factura A con provincia de ARCA: queda fija.
+  const stateLocked = Boolean(value.arcaStateId) && isFacturaA(value);
   const tagIds = value.tagIds.map(Number);
   const isDecorador = decoradorTagId != null && tagIds.includes(Number(decoradorTagId));
   const isDirectorio = directorioTagId != null && tagIds.includes(Number(directorioTagId));
@@ -163,6 +197,18 @@ export default function CustomerForm({ value, onChange, decoradorTagId, director
         <label className="field">
           <span className="field-label">Código postal</span>
           <input className="input" autoComplete="off" value={value.zip} onChange={set('zip')} />
+        </label>
+        <label className="field">
+          <span className="field-label">Provincia{stateLocked ? ' (según ARCA, Factura A)' : ''}</span>
+          <select
+            className="select"
+            value={value.stateId ?? ''}
+            disabled={stateLocked}
+            onChange={(e) => onChange({ stateId: Number(e.target.value) || null })}
+          >
+            <option value="">{statesError ? 'No se pudieron cargar las provincias' : states.length ? 'Elegí la provincia' : 'Cargando…'}</option>
+            {states.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
         </label>
       </div>
       {footer && <div className={styles.footer}>{footer}</div>}

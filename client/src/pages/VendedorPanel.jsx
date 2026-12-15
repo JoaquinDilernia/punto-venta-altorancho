@@ -405,6 +405,7 @@ export default function VendedorPanel() {
                 key={cart.id}
                 value={draft.customer}
                 onChange={draftUpdater(cart.id, 'customer')}
+                localId={cart.localId ?? user?.localId}
                 decoradorTagId={config?.settings?.decoradorTagId}
                 directorioTagId={config?.settings?.directorioTagId}
                 prefillDoc={holderDoc}

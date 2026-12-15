@@ -31,6 +31,7 @@ const normCustomer = (c) => JSON.stringify([
   String(c?.docNumber ?? '').replace(/\D/g, ''), (c?.name ?? '').trim(), (c?.phone ?? '').trim(), (c?.email ?? '').trim(),
   (c?.street ?? '').trim(), (c?.city ?? '').trim(), (c?.zip ?? '').trim(), c?.afipResponsibility ?? null,
   Boolean(c?.fromArca), c?.odooPartnerId ?? null, (c?.tagIds ?? []).map(Number),
+  Number(c?.stateId) || null, Number(c?.arcaStateId) || null,
 ]);
 const shippingDraft = (s) => ({
   ...EMPTY_SHIPPING,
@@ -514,6 +515,7 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
             <CustomerForm
               value={customer}
               onChange={draftUpdater(setCustomer)}
+              localId={order.localId}
               decoradorTagId={config.settings?.decoradorTagId}
               directorioTagId={config.settings?.directorioTagId}
               showCredit
