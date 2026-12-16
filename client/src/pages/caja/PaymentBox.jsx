@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, getFxToday } from '../../lib/api.js';
 import { formatMoney, formatUsd, fxDay } from '../../lib/labels.js';
 import { round2 } from '../../lib/format.js';
-import { Notice } from '../../components/ui.jsx';
+import { Chip, Notice } from '../../components/ui.jsx';
 import { moneyText, parseMoney } from './money.js';
 import GiftCardBox from './GiftCardBox.jsx';
 import styles from './caja.module.css';
@@ -11,6 +11,9 @@ const SPLIT_WARNING = 'Con pago dividido se aplica el menor descuento de los med
 const CONFIRM_NOUN = { venta: 'venta', cambio: 'cambio', devolucion: 'devolución' };
 const CASH_ONLY_METHODS = ['efectivo', 'efectivo_usd'];
 const NO_FX = 'No hay cotización del dólar de hoy';
+// Transferencia se puede repetir en el pago dividido (el cliente transfiere en
+// partes). Los medios con detalle (cuotas) también, con otro detalle.
+const TRANSFER_METHOD_ID = 'transferencia';
 
 // Efectivo USD se compara por `usd`: los pesos (`amount`) los fija el servidor al confirmar.
 const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.usd != null ? null : p.amount ?? null, withOp ? p.operationNumber ?? null : null, p.usd ?? null]));
@@ -36,13 +39,48 @@ function OperationInput({ method, value, onChange, onCommit, disabled, small = f
 }
 const pct = (n) => `${String(n).replace('.', ',')} %`;
 
-function MethodSelect({ methods, row, onChange, disabled }) {
+// ---- Cobros de Mercado Pago (order.mp) ----
+// Clave de cada pago como en el servidor: las transferencias `transferencia:#n`
+// (n en el orden de la venta), el resto `methodId:detailId`.
+export const mpKeysOf = (payments) => {
+  let n = 0;
+  return (payments ?? []).map((p) => (p.methodId === TRANSFER_METHOD_ID ? `${TRANSFER_METHOD_ID}:#${++n}` : `${p.methodId}:${p.detailId ?? ''}`));
+};
+const MP_STATUS = {
+  verificado: { tone: 'done', transfer: 'Verificada', card: 'Verificado' },
+  pendiente: { tone: 'pending', transfer: 'Pendiente de acreditación', card: 'Sin verificar' },
+  dudoso: { tone: 'sent', transfer: 'Dudosa', card: 'Dudoso' },
+  no_encontrado: { tone: 'removed', transfer: 'No encontrada', card: 'No encontrado' },
+  conciliado: { tone: 'done', transfer: 'Conciliada', card: 'Conciliado' },
+  resuelto: { tone: 'neutral', transfer: 'Resuelta', card: 'Resuelto' },
+};
+
+// Estado en Mercado Pago de un cobro y, en el borrador, "Buscar en Mercado Pago".
+function MpStatus({ result, transfer, onCheck, checking = false, disabled = false }) {
+  const meta = result ? MP_STATUS[result.status] : null;
+  if (!meta && !onCheck) return null;
+  return (
+    <div className={styles.mpStatus}>
+      {meta && <Chip tone={meta.tone}>{transfer ? meta.transfer : meta.card}</Chip>}
+      {onCheck && (
+        <button type="button" className="btn btn-ghost btn-sm" disabled={disabled || checking} onClick={onCheck}>
+          {checking ? 'Buscando…' : 'Buscar en Mercado Pago'}
+        </button>
+      )}
+      {result?.error && <span className={styles.hint}>{result.error}</span>}
+    </div>
+  );
+}
+
+// `taken`: medios ya elegidos en las otras filas (no se ofrecen salvo los repetibles).
+function MethodSelect({ methods, row, taken, onChange, disabled }) {
   const method = methods.find((m) => m.id === row.methodId);
+  const offered = methods.filter((m) => m.id === row.methodId || m.id === TRANSFER_METHOD_ID || m.details?.length > 0 || !taken.has(m.id));
   return (
     <>
       <select className="select select-sm" aria-label="Medio de pago" value={row.methodId} disabled={disabled} onChange={(e) => onChange({ methodId: e.target.value, detailId: '', operationNumber: '' })}>
         <option value="">Medio…</option>
-        {methods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+        {offered.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
       </select>
       {method?.details?.length > 0 && (
         <select className="select select-sm" aria-label="Detalle del medio de pago" value={row.detailId} disabled={disabled} onChange={(e) => onChange({ detailId: e.target.value })}>
@@ -65,6 +103,7 @@ function MethodSelect({ methods, row, onChange, disabled }) {
 export default function PaymentBox({
   order, preview, config, locale, busy, payError, editable, canConfirm, blockers, confirming, confirmError,
   onPatch, onConfirm, onGoCash, onAddGift, onRemoveGift, invoiceHint = false, confirmingWith = null, children = null,
+  onCheckMp = null, mpChecking = false,
 }) {
   const creditMethod = config.creditMethod ?? { id: 'saldo', label: 'Saldo a favor', discountPct: 0 };
   const saved = order.payments ?? [];
@@ -213,6 +252,13 @@ export default function PaymentBox({
   const missingOp = editable && !noPayment && desired ? desired.find((p) => opOf(p.methodId) === 'required' && !p.operationNumber) : null;
   if (missingOp) paymentBlockers.push(`Escribí el n° de operación de ${methodById.get(missingOp.methodId)?.label ?? missingOp.methodId}`);
   const allBlockers = [...paymentBlockers, ...blockers];
+  // Lo consultado en Mercado Pago vale para el pago guardado (cambiarlo lo borra).
+  const mpKeys = mpKeysOf(saved);
+  const synced = Boolean(desired) && keyOf(desired) === keyOf(saved);
+  const mpOf = (i) => order.mp?.[mpKeys[i]] ?? null;
+  const transferStatus = (i) => (
+    <MpStatus result={mpOf(i)} transfer onCheck={onCheckMp} checking={mpChecking} disabled={disabled} />
+  );
   const confirmDisabled = disabled || !canConfirm || Boolean(previewError) || allBlockers.length > 0;
 
   // ---- Pago simple ----
@@ -394,6 +440,7 @@ export default function PaymentBox({
                     </>
                   )}
                   <OperationInput method={methodById.get(single.methodId)} value={single.operationNumber} disabled={payDisabled} onChange={(v) => setSingle((s) => ({ ...s, operationNumber: v }))} onCommit={commitSingle} />
+                  {single.methodId === TRANSFER_METHOD_ID && synced && transferStatus(0)}
                   <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={startSplit}>Dividir pago</button>
                 </>
               ) : (
@@ -401,8 +448,9 @@ export default function PaymentBox({
                   <p className={styles.hint}>{SPLIT_WARNING}</p>
                   <p className={styles.hint}>El total se recalcula al aplicar: con pago dividido vale el menor descuento</p>
                   {rows.map((r, i) => (
-                    <div key={i} className={styles.splitRow}>
-                      <MethodSelect methods={methods} row={r} disabled={payDisabled} onChange={(change) => changeRowMethod(i, change)} />
+                    <Fragment key={i}>
+                    <div className={styles.splitRow}>
+                      <MethodSelect methods={methods} row={r} taken={new Set(rows.filter((_, idx) => idx !== i).map((x) => x.methodId))} disabled={payDisabled} onChange={(change) => changeRowMethod(i, change)} />
                       <input className="input input-sm num" inputMode="decimal" aria-label={isUsd(r.methodId) ? 'Monto (US$)' : 'Monto'} placeholder={isUsd(r.methodId) ? 'Monto (US$)' : 'Monto'} value={r.amount} disabled={payDisabled} onChange={(e) => setRow(i, { amount: e.target.value })} />
                       {isUsd(r.methodId) && <span className={`${styles.hint} num`}>{rate ? `= ${formatMoney(rowPesos(r))}` : 'Sin cotización'}</span>}
                       <OperationInput small method={methodById.get(r.methodId)} value={r.operationNumber} disabled={payDisabled} onChange={(v) => setRow(i, { operationNumber: v })} />
@@ -411,6 +459,8 @@ export default function PaymentBox({
                         : <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title={isUsd(r.methodId) ? 'Lo que falta, en dólares a la cotización del día' : 'Completar con lo que falta'}>{isUsd(r.methodId) ? 'Completar' : 'Resto'}</button>}
                       {rows.length > 2 && <button type="button" className="btn btn-ghost btn-sm" aria-label="Quitar fila" disabled={payDisabled} onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>×</button>}
                     </div>
+                    {r.methodId === TRANSFER_METHOD_ID && synced && transferStatus(i)}
+                    </Fragment>
                   ))}
                   {rate && rows.some((r) => isUsd(r.methodId)) && <p className={styles.hint}>Cotización blue del {fxDay(fx.date)}: {formatMoney(rate)}</p>}
                   <p className={`${styles.assign} num ${restOk ? styles.assignOk : styles.assignBad}`} role="status">
@@ -463,14 +513,24 @@ export default function PaymentBox({
           <section className={styles.paySection}>
             <h3 className={styles.sectionLabel}>Medio de pago</h3>
             {saved.length === 0 && <p className={styles.hint}>{directorio ? 'Directorio: no se cobra' : exchange ? 'Sin cobro' : 'Sin datos de pago'}</p>}
-            {saved.map((p) => {
+            {saved.map((p, i) => {
               const m = methodById.get(p.methodId);
               const d = m?.details?.find((x) => x.id === p.detailId);
               return (
-                <p key={`${p.methodId}:${p.detailId ?? ''}`} className={styles.payLine}>
-                  <span>{m?.label ?? p.methodId}{d ? ` · ${d.label}` : ''}{p.usd != null ? ` · ${formatUsd(p.usd)}` : ''}{p.change > 0 ? ` · vuelto ${formatMoney(p.change)}` : ''}</span>
-                  {p.amount != null && <strong className="num">{formatMoney(p.amount)}</strong>}
-                </p>
+                <Fragment key={`${p.methodId}:${p.detailId ?? ''}:${i}`}>
+                  <p className={styles.payLine}>
+                    <span>{m?.label ?? p.methodId}{d ? ` · ${d.label}` : ''}{p.usd != null ? ` · ${formatUsd(p.usd)}` : ''}{p.change > 0 ? ` · vuelto ${formatMoney(p.change)}` : ''}</span>
+                    {p.amount != null && <strong className="num">{formatMoney(p.amount)}</strong>}
+                  </p>
+                  {/* Estado en Mercado Pago; en un pedido en error todavía se puede buscar la transferencia. */}
+                  <MpStatus
+                    result={mpOf(i)}
+                    transfer={p.methodId === TRANSFER_METHOD_ID}
+                    onCheck={canConfirm && p.methodId === TRANSFER_METHOD_ID ? onCheckMp : null}
+                    checking={mpChecking}
+                    disabled={disabled}
+                  />
+                </Fragment>
               );
             })}
             {(order.refund?.cashBack ?? []).map((c) => (

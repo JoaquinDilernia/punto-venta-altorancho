@@ -10,6 +10,7 @@ import UsersView from './UsersView.jsx';
 import LocalesView from './LocalesView.jsx';
 import SettingsView from './SettingsView.jsx';
 import CreditsView from './CreditsView.jsx';
+import MpView from './MpView.jsx';
 import WebReturnsModule from './WebReturnsModule.jsx';
 import { fetchPendingCount } from '../../lib/webReturns.js';
 
@@ -22,6 +23,7 @@ const ITEMS = [
   { value: 'medios', label: 'Medios de pago' },
   { value: 'usuarios', label: 'Usuarios' },
   { value: 'saldos', label: 'Saldos a favor' },
+  { value: 'mercadopago', label: 'Mercado Pago' },
   { value: 'locales', label: 'Locales' },
   { value: 'ajustes', label: 'Ajustes' },
 ];
@@ -35,6 +37,7 @@ const VIEWS = {
   medios: PaymentMethodsView,
   usuarios: UsersView,
   saldos: CreditsView,
+  mercadopago: MpView,
   locales: LocalesView,
   ajustes: SettingsView,
 };
