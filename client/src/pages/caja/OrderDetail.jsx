@@ -255,6 +255,16 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
     () => (config.paymentMethods ?? []).filter((m) => m.active !== false && m.id !== (config.creditMethod?.id ?? 'saldo')),
     [config],
   );
+  // Medios y topes del reintegro (compra del POS): se vuelve a pedir si cambian las devoluciones.
+  const [refundOptions, setRefundOptions] = useState(null);
+  const returnsKey = returnLines.map((l) => `${l.rlId}:${l.qty}`).join('|');
+  const needsRefund = editable && net != null && net < 0;
+  useEffect(() => {
+    if (!needsRefund) return undefined;
+    let live = true;
+    api(`/orders/${orderId}/refund-options`).then((r) => { if (live) setRefundOptions(r); }).catch(() => { if (live) setRefundOptions(null); });
+    return () => { live = false; };
+  }, [orderId, needsRefund, returnsKey]);
 
   // Con factura en la compra original y algo nuevo, "¿Quiere factura?" arranca
   // marcado (una vez, al abrir: después se puede desmarcar).
@@ -645,6 +655,8 @@ export default function OrderDetail({ orderId, localId, config, backLabel, onBac
               disabled={busy || confirming}
               onSave={saveRefund}
               onDirtyChange={setRefundPending}
+              refundOptions={refundOptions}
+              mpRefunds={config.settings?.mpRefunds !== false}
             />
           )}
         </PaymentBox>

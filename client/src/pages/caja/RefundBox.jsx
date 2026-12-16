@@ -21,7 +21,15 @@ function modeOf(value) {
 // `methods`: medios activos sin "saldo". `value`: refund guardado.
 // `onSave(refund)` hace el PATCH (devuelve la respuesta o null).
 // `onDirtyChange(pending)`: hay un reintegro elegido sin guardar.
-export default function RefundBox({ amount, methods, value, disabled, onSave, onDirtyChange }) {
+// `refundOptions`: { restricted, caps } del backend (null mientras carga o si falla).
+// `mpRefunds`: false si el reintegro por Mercado Pago está apagado.
+export default function RefundBox({ amount, methods: allMethods, value, disabled, onSave, onDirtyChange, refundOptions = null, mpRefunds = true }) {
+  const restricted = Boolean(refundOptions?.restricted);
+  const caps = refundOptions?.caps ?? {};
+  // Con compra del POS solo se devuelve por los medios con que se pagó.
+  const methods = restricted ? allMethods.filter((m) => caps[m.id] > 0) : allMethods;
+  const capOf = (id) => (restricted ? round2(Number(caps[id]) || 0) : Infinity);
+  const optLabel = (m) => (restricted ? `${m.label} — hasta ${formatMoney(capOf(m.id))}` : m.label);
   const [mode, setMode] = useState(() => modeOf(value));
   const [cashMethod, setCashMethod] = useState(() => (modeOf(value) === 'cash' ? value.cashBack[0].methodId : ''));
   const [rows, setRows] = useState(() => (modeOf(value) === 'split'
@@ -62,8 +70,14 @@ export default function RefundBox({ amount, methods, value, disabled, onSave, on
     ? round2(parsedRows.reduce((s, { a }) => s + (a.ok ? a.value : 0), 0) + (creditParsed.ok ? creditParsed.value : 0))
     : due;
   const exact = Math.abs(draftSum - due) < 0.01;
+  const cashOver = mode === 'cash' && cashMethod && due > capOf(cashMethod) + 0.001 ? capOf(cashMethod) : null;
+  const rowsOver = mode === 'split' ? parsedRows.filter(({ r, a }) => r.methodId && a.ok && a.value > capOf(r.methodId) + 0.001) : [];
+  const overCap = cashOver != null || rowsOver.length > 0;
+  const chosen = mode === 'cash' ? [cashMethod] : mode === 'split' ? rows.map((r) => r.methodId) : [];
+  const viaMp = chosen.some((id) => id && !['efectivo', 'efectivo_usd'].includes(id));
+  const noticeText = mode === 'credit' || !refundOptions ? '' : (!restricted ? 'Este reintegro lo hace administración a mano' : (viaMp && mpRefunds !== false ? 'El reintegro por Mercado Pago lo aprueba administración y vuelve al mismo medio de pago' : ''));
   const dirty = !draft || keyOf(draft) !== keyOf(value);
-  const canSave = !disabled && Boolean(draft) && exact && dirty;
+  const canSave = !disabled && Boolean(draft) && exact && dirty && !overCap;
   // Reintegro o división a medio armar: lo guardado no es lo que se ve.
   const pending = mode !== 'credit' && dirty;
   useEffect(() => { onDirtyChange?.(pending); }, [pending]); // avisa solo cuando cambia
@@ -113,7 +127,7 @@ export default function RefundBox({ amount, methods, value, disabled, onSave, on
           <span className="field-label">Medio del reintegro</span>
           <select className="select" value={cashMethod} disabled={disabled} onChange={(e) => chooseCashMethod(e.target.value)}>
             <option value="">Elegí…</option>
-            {methods.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+            {methods.map((m) => <option key={m.id} value={m.id}>{optLabel(m)}</option>)}
           </select>
         </label>
       )}
@@ -126,12 +140,13 @@ export default function RefundBox({ amount, methods, value, disabled, onSave, on
             <div key={i} className={styles.splitRow}>
               <select className="select select-sm" aria-label="Medio del reintegro" value={r.methodId} disabled={disabled} onChange={(e) => setRow(i, { methodId: e.target.value })}>
                 <option value="">Medio…</option>
-                {methods.map((m) => <option key={m.id} value={m.id} disabled={m.id !== r.methodId && used.has(m.id)}>{m.label}</option>)}
+                {methods.map((m) => <option key={m.id} value={m.id} disabled={m.id !== r.methodId && used.has(m.id)}>{optLabel(m)}</option>)}
               </select>
               <input className="input input-sm num" inputMode="decimal" aria-label="Monto del reintegro" placeholder="Monto" value={r.amount} disabled={disabled} onChange={(e) => setRow(i, { amount: e.target.value })} />
               {rows.length > 1 && <button type="button" className="btn btn-ghost btn-sm" aria-label="Quitar fila" disabled={disabled} onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>×</button>}
             </div>
           ))}
+          {rowsOver.map(({ r }) => <p key={r.methodId} className={styles.assignBad} role="alert">{allMethods.find((m) => m.id === r.methodId)?.label}: el reintegro no puede pasar de {formatMoney(capOf(r.methodId))}</p>)}
           <button type="button" className="btn btn-secondary btn-sm" disabled={disabled || rows.length >= methods.length} onClick={() => setRows((prev) => [...prev, emptyRow()])}>Agregar medio</button>
           <div className={styles.splitRow}>
             <label className="field">
@@ -150,7 +165,9 @@ export default function RefundBox({ amount, methods, value, disabled, onSave, on
       {mode !== 'credit' && (
         <button type="button" className="btn btn-primary btn-sm" disabled={!canSave} onClick={() => save(draft)}>Guardar reintegro</button>
       )}
+      {cashOver != null && <p className={styles.assignBad} role="alert">Este medio solo admite hasta {formatMoney(cashOver)}: dividí el reintegro o usá saldo a favor</p>}
       {mode === 'cash' && !cashMethod && <p className={styles.hint}>Elegí el medio para guardar el reintegro</p>}
+      {noticeText && <p className={styles.hint}>{noticeText}</p>}
       {pending && <p className={styles.assignBad} role="status">Sin guardar: tocá "Guardar reintegro" (o volvé a todo saldo a favor)</p>}
     </section>
   );
