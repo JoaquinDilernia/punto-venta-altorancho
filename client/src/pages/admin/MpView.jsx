@@ -9,6 +9,7 @@ import styles from './admin.module.css';
 // Cobros de Mercado Pago que el cruce automático no cerró, y pagos del posnet
 // sin venta del POS. Lo verificado se concilia solo: acá queda lo dudoso.
 const TABS = [
+  { value: 'dia', label: 'Del día' },
   { value: 'dudoso', label: 'Dudosos' },
   { value: 'no_encontrado', label: 'No encontrados' },
   { value: 'devuelto', label: 'Devueltos' },
@@ -16,12 +17,18 @@ const TABS = [
   { value: 'sobrantes', label: 'Sobrantes del posnet' },
 ];
 const STATUS = {
+  verificado: { label: 'Verificado', tone: 'done' },
+  conciliado: { label: 'Conciliado en Odoo', tone: 'done' },
+  resuelto: { label: 'Resuelto', tone: 'neutral' },
   dudoso: { label: 'Dudoso', tone: 'sent' },
   no_encontrado: { label: 'No encontrado', tone: 'removed' },
   devuelto: { label: 'Devuelto en Mercado Pago', tone: 'removed' },
   pendiente: { label: 'Pendiente', tone: 'pending' },
 };
+// Estados en los que administración puede asignar un pago o marcarlo resuelto.
+const ISSUE_STATUSES = ['dudoso', 'no_encontrado', 'devuelto', 'pendiente'];
 const EMPTY = {
+  dia: ['No hay cobros de Mercado Pago ese día', 'Acá aparecen todos los cobros con posnet o transferencia de las ventas confirmadas ese día, con su número de operación.'],
   dudoso: ['No hay cobros dudosos', 'Cuando un cobro tenga más de un pago posible en Mercado Pago, aparece acá para elegirlo.'],
   no_encontrado: ['No hay cobros sin encontrar', 'Acá aparecen las transferencias que vencieron sin acreditarse y los cobros del posnet sin movimiento.'],
   devuelto: ['No hay cobros devueltos', 'Acá aparecen los pagos que figuran devueltos o cancelados en Mercado Pago.'],
@@ -132,33 +139,35 @@ function Actions({ issue, onDone }) {
   );
 }
 
-function IssuesTable({ issues, localName, onDone }) {
+function IssuesTable({ issues, localName, onDone, showOdoo = false }) {
   const [openId, setOpenId] = useState(null);
   return (
     <div className={styles.tableWrap}>
       <table className={`${styles.table} ${styles.clickable}`}>
         <thead>
-          <tr><th>Venta</th><th>Local</th><th>Cliente</th><th>Teléfono</th><th>Cobro</th><th className={styles.right}>Monto</th><th>Estado</th></tr>
+          <tr><th>Venta</th><th>Local</th><th>Cliente</th><th>Teléfono</th><th>Cobro</th><th className={styles.right}>Monto</th><th>Estado</th>{showOdoo && <th>Recibo Odoo</th>}</tr>
         </thead>
         <tbody>
           {issues.flatMap((i) => {
             const id = `${i.orderId}|${i.key}`;
-            const open = openId === id;
-            const toggle = () => setOpenId(open ? null : id);
+            const actionable = ISSUE_STATUSES.includes(i.mp?.status) && i.orderStatus !== 'anulado';
+            const open = actionable && openId === id;
+            const toggle = () => { if (actionable) setOpenId(open ? null : id); };
             const st = STATUS[i.mp?.status] ?? { label: i.mp?.status, tone: 'neutral' };
             return [
-              <tr key={id} tabIndex={0} aria-expanded={open} onClick={toggle} onKeyDown={(e) => { if (e.key === 'Enter') toggle(); }}>
+              <tr key={id} tabIndex={actionable ? 0 : undefined} aria-expanded={actionable ? open : undefined} onClick={toggle} onKeyDown={(e) => { if (e.key === 'Enter') toggle(); }}>
                 <td><strong>{i.number}</strong><div className={styles.muted}>{formatDateTime(i.date)}</div></td>
                 <td>{localName(i.localId)}</td>
                 <td className={styles.wrapCell}>{i.customer?.name || '—'}<div className={`${styles.muted} num`}>{i.customer?.docNumber}</div></td>
                 <td className="num">{i.customer?.phone ? <a href={`tel:${i.customer.phone}`} onClick={(e) => e.stopPropagation()}>{i.customer.phone}</a> : '—'}</td>
                 <td>{i.label}{i.mp?.deadline ? <div className={styles.muted}>Plazo: {formatDateTime(i.mp.deadline)}</div> : null}</td>
                 <td className={`${styles.right} num`}>{formatMoney(i.amount)}</td>
-                <td><Chip tone={st.tone}>{st.label}</Chip>{i.mp?.paymentId ? <div className={`${styles.muted} num`}>op. {i.mp.paymentId}</div> : null}</td>
+                <td><Chip tone={st.tone}>{st.label}</Chip>{i.mp?.paymentId ? <div className={`${styles.muted} num`}>op. {i.mp.paymentId}</div> : null}{i.orderStatus === 'anulado' ? <div className={styles.muted}>Venta anulada</div> : null}</td>
+                {showOdoo && <td className="num">{i.odooPaymentId ?? '—'}</td>}
               </tr>,
               open && (
                 <tr key={`${id}-detail`}>
-                  <td colSpan={7}><Actions issue={i} onDone={(msg) => { setOpenId(null); onDone(msg); }} /></td>
+                  <td colSpan={showOdoo ? 8 : 7}><Actions issue={i} onDone={(msg) => { setOpenId(null); onDone(msg); }} /></td>
                 </tr>
               ),
             ];
@@ -199,12 +208,16 @@ function SurplusTable({ payments }) {
 export default function MpView() {
   const locales = useApiData('/admin/locales');
   const [localId, setLocalId] = useState('');
-  const [tab, setTab] = useState('dudoso');
+  const [tab, setTab] = useState('dia');
   const [date, setDate] = useState(todayArt);
   const [saved, setSaved] = useState('');
   const surplus = tab === 'sobrantes';
+  const day = tab === 'dia';
+  const localQs = localId ? `&localId=${encodeURIComponent(localId)}` : '';
 
-  const issuesPath = surplus ? null : `/admin/mp?status=${tab}${localId ? `&localId=${encodeURIComponent(localId)}` : ''}`;
+  const issuesPath = surplus ? null
+    : day ? (date ? `/admin/mp/day?date=${date}${localQs}` : null)
+    : `/admin/mp?status=${tab}${localQs}`;
   const surplusPath = surplus && localId && date ? `/admin/mp/surplus?localId=${encodeURIComponent(localId)}&date=${date}` : null;
   const list = useList(issuesPath ?? surplusPath);
 
@@ -221,7 +234,7 @@ export default function MpView() {
             <option value="">{surplus ? 'Elegí el local' : 'Todos los locales'}</option>
             {activeLocales.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
           </select>
-          {surplus && <input className="input" type="date" aria-label="Día" value={date} max={todayArt()} onChange={(e) => setDate(e.target.value)} />}
+          {(surplus || day) && <input className="input" type="date" aria-label="Día" value={date} max={todayArt()} onChange={(e) => setDate(e.target.value)} />}
           <button type="button" className="btn btn-secondary" onClick={list.reload} disabled={list.loading}>Actualizar</button>
         </div>
       </header>
@@ -232,6 +245,7 @@ export default function MpView() {
         ))}
       </div>
 
+      {day && <p className={styles.hint}>Todos los cobros de Mercado Pago (posnet y transferencias) de las ventas confirmadas ese día. Los que tienen algo para resolver se abren con un clic.</p>}
       {surplus && <p className={styles.hint}>Pagos aprobados del posnet del local en ese día que no quedaron ligados a ninguna venta del POS. Es informativo.</p>}
       <Notice kind="error">{list.error || locales.error}</Notice>
       <Notice kind="success" onClose={saved ? () => setSaved('') : undefined}>{saved}</Notice>
@@ -248,7 +262,7 @@ export default function MpView() {
       )}
 
       {!surplus && list.items.length > 0 && (
-        <IssuesTable issues={list.items} localName={localName} onDone={(msg) => { setSaved(msg); list.reload(); }} />
+        <IssuesTable issues={list.items} localName={localName} showOdoo={day} onDone={(msg) => { setSaved(msg); list.reload(); }} />
       )}
       {surplus && list.items.length > 0 && <SurplusTable payments={list.items} />}
     </div>
