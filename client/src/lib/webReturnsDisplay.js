@@ -86,7 +86,8 @@ export function lineText(l) {
 
 // Producto de la tarjeta: la primera línea y cuántas más hay.
 export function productSummary(r) {
-  const lines = Array.isArray(r?.returnLines) ? r.returnLines : [];
+  // La lista del servidor manda solo firstLine + returnLinesCount; el detalle, returnLines.
+  const lines = Array.isArray(r?.returnLines) && r.returnLines.length ? r.returnLines : (r?.firstLine ? [r.firstLine] : []);
   if (!lines.length) return '';
   const total = Number(r?.returnLinesCount) || lines.length;
   const more = total - 1;
