@@ -4,6 +4,7 @@ import { formatMoney } from '../../lib/labels.js';
 import { formatDateTime, formatTime } from '../../lib/format.js';
 import { Chip, EmptyState, Notice } from '../../components/ui.jsx';
 import { useApiData } from './adminParts.jsx';
+import RefundsTab, { refundsPath } from './RefundsTab.jsx';
 import styles from './admin.module.css';
 
 // Cobros de Mercado Pago que el cruce automático no cerró, y pagos del posnet
@@ -15,6 +16,7 @@ const TABS = [
   { value: 'devuelto', label: 'Devueltos' },
   { value: 'pendiente', label: 'Pendientes' },
   { value: 'sobrantes', label: 'Sobrantes del posnet' },
+  { value: 'reintegros', label: 'Reintegros' },
 ];
 const STATUS = {
   verificado: { label: 'Verificado', tone: 'done' },
@@ -211,15 +213,21 @@ export default function MpView() {
   const [tab, setTab] = useState('dia');
   const [date, setDate] = useState(todayArt);
   const [saved, setSaved] = useState('');
+  const config = useApiData('/config');
+  const [refundFilter, setRefundFilter] = useState('default');
+  const [refundFrom, setRefundFrom] = useState('');
+  const [refundTo, setRefundTo] = useState('');
+  const refunds = tab === 'reintegros';
   const surplus = tab === 'sobrantes';
   const day = tab === 'dia';
   const localQs = localId ? `&localId=${encodeURIComponent(localId)}` : '';
 
-  const issuesPath = surplus ? null
+  const issuesPath = surplus || refunds ? null
     : day ? (date ? `/admin/mp/day?date=${date}${localQs}` : null)
     : `/admin/mp?status=${tab}${localQs}`;
   const surplusPath = surplus && localId && date ? `/admin/mp/surplus?localId=${encodeURIComponent(localId)}&date=${date}` : null;
-  const list = useList(issuesPath ?? surplusPath);
+  const refundsUrl = refunds ? refundsPath({ filter: refundFilter, from: refundFrom, to: refundTo, localId }) : null;
+  const list = useList(refundsUrl ?? issuesPath ?? surplusPath);
 
   const activeLocales = (locales.data ?? []).filter((l) => l.active !== false);
   const localName = (id) => locales.data?.find((l) => l.id === id)?.name ?? id ?? '—';
@@ -247,7 +255,7 @@ export default function MpView() {
 
       {day && <p className={styles.hint}>Todos los cobros de Mercado Pago (posnet y transferencias) de las ventas confirmadas ese día. Los que tienen algo para resolver se abren con un clic.</p>}
       {surplus && <p className={styles.hint}>Pagos aprobados del posnet del local en ese día que no quedaron ligados a ninguna venta del POS. Es informativo.</p>}
-      <Notice kind="error">{list.error || locales.error}</Notice>
+      <Notice kind="error">{list.error || locales.error || config.error}</Notice>
       <Notice kind="success" onClose={saved ? () => setSaved('') : undefined}>{saved}</Notice>
       {list.loading && <p className={styles.muted}>Cargando…</p>}
 
@@ -257,11 +265,18 @@ export default function MpView() {
       {!list.loading && !list.error && surplus && localId && list.items.length === 0 && (
         <EmptyState title="No hay sobrantes ese día">Todos los pagos del posnet de ese día tienen su venta en el POS.</EmptyState>
       )}
-      {!list.loading && !list.error && !surplus && list.items.length === 0 && (
+      {!list.loading && !list.error && !surplus && !refunds && list.items.length === 0 && (
         <EmptyState title={emptyTitle}>{emptyText}</EmptyState>
       )}
 
-      {!surplus && list.items.length > 0 && (
+      {refunds && (
+        <RefundsTab
+          list={list} filter={refundFilter} setFilter={setRefundFilter} from={refundFrom} setFrom={setRefundFrom} to={refundTo} setTo={setRefundTo}
+          localName={localName} mpRefunds={config.data?.settings?.mpRefunds !== false}
+          onDone={(msg) => { setSaved(msg); list.reload(); }}
+        />
+      )}
+      {!surplus && !refunds && list.items.length > 0 && (
         <IssuesTable issues={list.items} localName={localName} showOdoo={day} onDone={(msg) => { setSaved(msg); list.reload(); }} />
       )}
       {surplus && list.items.length > 0 && <SurplusTable payments={list.items} />}
