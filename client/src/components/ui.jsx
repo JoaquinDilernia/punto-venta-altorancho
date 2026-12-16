@@ -23,7 +23,7 @@ export function AppHeader({ panel, userName, tabs, activeTab, onTabChange }) {
   return (
     <header className={styles.header}>
       <div className={styles.brand}>
-        <img src={logoAlto} alt="Alto Rancho" className={styles.brandLogo} />
+        <img src={logoAlto} alt="Altorancho" className={styles.brandLogo} />
         <span className={styles.panelName}>{panel}.</span>
       </div>
       {tabs && (
@@ -92,7 +92,7 @@ export function LoginShell({ title, hint, onSubmit, children }) {
   return (
     <div className={styles.loginPage}>
       <form className={styles.loginCard} onSubmit={onSubmit}>
-        <img src={logoAltorancho} alt="Alto Rancho" className={styles.loginLogo} />
+        <img src={logoAltorancho} alt="Altorancho" className={styles.loginLogo} />
         <h1 className={styles.loginTitle}>{title}</h1>
         {hint && <p className={styles.loginHint}>{hint}</p>}
         {children}

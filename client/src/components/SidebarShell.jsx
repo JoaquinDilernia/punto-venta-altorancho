@@ -40,7 +40,7 @@ export default function SidebarShell({ panel, subtitle, userName, items, active,
           </svg>
           {pending > 0 && <span className={styles.menuDot} aria-hidden="true" />}
         </button>
-        <img src={logoAlto} alt="Alto Rancho" className={styles.topLogo} />
+        <img src={logoAlto} alt="Altorancho" className={styles.topLogo} />
         <span className={styles.topPanel}>{panel}.</span>
         <span className={styles.topCurrent}>{current?.label}</span>
       </header>
@@ -49,7 +49,7 @@ export default function SidebarShell({ panel, subtitle, userName, items, active,
 
       <aside className={`${styles.sidebar} ${open ? styles.sidebarOpen : ''}`} aria-label="Menú">
         <div className={styles.brand}>
-          <img src={logoAlto} alt="Alto Rancho" className={styles.logo} />
+          <img src={logoAlto} alt="Altorancho" className={styles.logo} />
           <div className={styles.brandText}>
             <p className={styles.panel}>{panel}.</p>
             {subtitle && <p className={styles.subtitle}>{subtitle}</p>}
