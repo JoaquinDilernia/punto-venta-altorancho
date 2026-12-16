@@ -2,7 +2,7 @@
 import { formatDateTime, toMs } from '../../lib/format.js';
 import { formatMoney } from '../../lib/labels.js';
 import {
-  CHANNEL_LABELS, HISTORY_LABELS, MODE_LABELS, PAYER_LABELS, PICKING_STATE_LABELS, ZONE_LABELS, estimateMoney,
+  CHANNEL_LABELS, HISTORY_LABELS, MODE_LABELS, PAYER_LABELS, PICKING_STATE_LABELS, ZONE_LABELS, estimateMoney, isLocal,
 } from '../../lib/webReturns.js';
 import { Chip } from '../../components/ui.jsx';
 import styles from './admin.module.css';
@@ -11,7 +11,7 @@ import local from './webReturns.module.css';
 const dayFmt = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' });
 const formatDay = (v) => { const ms = toMs(v); return ms == null ? '' : dayFmt.format(ms); };
 
-function Card({ title, children, aside }) {
+export function Card({ title, children, aside }) {
   return (
     <section className={styles.card}>
       <div className={local.cardHead}>
@@ -42,11 +42,24 @@ export function CustomerCard({ r }) {
         <Row label="Documento">{c.doc}</Row>
         <Row label="Dirección">{c.address}</Row>
         <Row label="Zona">{ZONE_LABELS[c.zone] ?? c.zone}</Row>
-        <Row label="Pedido Tienda Nube">{p.ref}</Row>
-        <Row label="Fecha de compra">{formatDay(p.date)}</Row>
+        {isLocal(r) ? (
+          <>
+            <Row label="Compra">En local (CAMBIO LOCAL)</Row>
+            <Row label="Local de compra">{p.localName}</Row>
+            <Row label="Comprobante">{p.ref}</Row>
+          </>
+        ) : (
+          <>
+            <Row label="Pedido Tienda Nube">{p.ref}</Row>
+            <Row label="Fecha de compra">{formatDay(p.date)}</Row>
+          </>
+        )}
         <Row label="Canal">{CHANNEL_LABELS[r.channel] ?? r.channel}</Row>
         <Row label="Creada">{formatDateTime(r.createdAt)}</Row>
       </div>
+      {isLocal(r) && (
+        <p className={local.note}><strong>Por qué no puede ir al local:</strong> {r.localReason || '—'}</p>
+      )}
       {r.reasonNote && <p className={local.note}>{r.reasonNote}</p>}
       {r.rejectReason && <p className={local.error}>Motivo del rechazo: {r.rejectReason}</p>}
     </Card>
@@ -56,26 +69,64 @@ export function CustomerCard({ r }) {
 export function LinesCard({ r }) {
   const ret = r.returnLines ?? [];
   const neu = r.newLines ?? [];
+  const requested = r.requestedNewLines ?? [];
+  const loc = isLocal(r);
   return (
     <Card title="Productos">
       <h3 className={local.subTitle}>Vuelven</h3>
       <div className={styles.tableWrap}>
         <table className={styles.table}>
-          <thead><tr><th>SKU</th><th>Producto</th><th className={styles.right}>Cant.</th><th className={styles.right}>Valor</th><th>Destino</th></tr></thead>
+          <thead>
+            <tr>
+              {!loc && <th>SKU</th>}
+              <th>Producto</th><th>Color</th><th className={styles.right}>Cant.</th><th>Motivo</th>
+              {!loc && <><th className={styles.right}>Valor</th><th>Destino</th></>}
+            </tr>
+          </thead>
           <tbody>
             {ret.map((l, i) => (
-              <tr key={`${l.sku}-${i}`}>
-                <td className="num">{l.sku}</td>
+              <tr key={`${l.sku ?? l.name}-${i}`}>
+                {!loc && <td className="num">{l.sku}</td>}
                 <td className={styles.wrapCell}>{l.name}</td>
+                <td>{l.color || '—'}</td>
                 <td className={`num ${styles.right}`}>{l.qty}</td>
-                <td className={`num ${styles.right}`}>{formatMoney(l.unitValue)}</td>
-                <td>{destinationName(r, l.destinationId)}</td>
+                <td className={styles.wrapCell}>{l.reasonNote || '—'}</td>
+                {!loc && (
+                  <>
+                    <td className={`num ${styles.right}`}>{formatMoney(l.unitValue)}</td>
+                    <td>{destinationName(r, l.destinationId)}</td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
       {r.kind === 'cambio' && (
+        <>
+          <h3 className={local.subTitle}>Qué pide de reemplazo</h3>
+          {requested.length === 0 ? <p className={styles.muted}>El cliente no indicó qué quiere a cambio.</p> : (
+            <div className={styles.tableWrap}>
+              <table className={styles.table}>
+                <thead><tr><th>Producto</th><th>Color</th><th className={styles.right}>Cant.</th></tr></thead>
+                <tbody>
+                  {requested.map((l, i) => (
+                    <tr key={`${l.name}-${i}`}>
+                      <td className={styles.wrapCell}>{l.name}</td>
+                      <td>{l.color || '—'}</td>
+                      <td className={`num ${styles.right}`}>{l.qty}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {!loc && requested.length > 0 && neu.length === 0 && r.status === 'pendiente_aprobacion' && (
+            <p className={styles.hint}>Antes de aprobar, elegí el producto real con Editar.</p>
+          )}
+        </>
+      )}
+      {r.kind === 'cambio' && !loc && (
         <>
           <h3 className={local.subTitle}>Productos nuevos</h3>
           {neu.length === 0 ? <p className={styles.muted}>Sin productos nuevos.</p> : (

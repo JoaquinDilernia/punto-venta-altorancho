@@ -1,7 +1,7 @@
 // Botones y confirmaciones de un cambio web, según el estado.
 import { useRef, useState } from 'react';
 import { formatMoney } from '../../lib/labels.js';
-import { FILE_ACCEPT, estimateMoney } from '../../lib/webReturns.js';
+import { FILE_ACCEPT, estimateMoney, isLocal, lineText } from '../../lib/webReturns.js';
 import { Notice } from '../../components/ui.jsx';
 import { Drawer } from './adminParts.jsx';
 import { destinationName } from './webReturnSections.jsx';
@@ -33,7 +33,7 @@ export function ActionBar({ r, locked, onEdit, open, onLabel }) {
   const buttons = [];
   if (r.status === 'pendiente_aprobacion') {
     if (onEdit) buttons.push(<button key="edit" type="button" className="btn btn-secondary" disabled={locked} onClick={() => onEdit(r)}>{text('Editar')}</button>);
-    buttons.push(btn('derive', 'Derivar a local'), btn('reject', 'Rechazar'), btn('approve', 'Aprobar', 'btn-primary'));
+    buttons.push(btn('derive', 'Derivar a local'), btn('reject', 'Rechazar'), btn('approve', isLocal(r) ? 'Pasar a gestión' : 'Aprobar', 'btn-primary'));
   }
   if (r.status === 'aprobada') {
     buttons.push(<FileButton key="label" label={r.logistics?.labelPath ? 'Cambiar etiqueta' : 'Subir etiqueta'} disabled={locked} onFile={onLabel} />);
@@ -45,8 +45,23 @@ export function ActionBar({ r, locked, onEdit, open, onLabel }) {
   return <div className={styles.rowActions}>{buttons}</div>;
 }
 
+// CAMBIO LOCAL: al aprobar no se toca Odoo, solo cambia de estado.
+function LocalApproveSummary({ r }) {
+  return (
+    <div className={local.summary}>
+      <p>La solicitud <strong>{r.number}</strong> (CAMBIO LOCAL) pasa a gestión.</p>
+      <Notice kind="info">No crea nada en Odoo: el cambio, el stock y la logística se coordinan a mano.</Notice>
+      <ul>{(r.returnLines ?? []).map((l, i) => <li key={i}>Vuelve: {lineText(l)}</li>)}</ul>
+      {r.kind === 'cambio' && (r.requestedNewLines ?? []).length > 0 && (
+        <ul>{r.requestedNewLines.map((l, i) => <li key={i}>Pide: {lineText(l)}</li>)}</ul>
+      )}
+    </div>
+  );
+}
+
 // Lo que se va a crear en Odoo al aprobar.
 function ApproveSummary({ r }) {
+  if (isLocal(r)) return <LocalApproveSummary r={r} />;
   const m = estimateMoney(r);
   const byDest = new Map();
   for (const l of r.returnLines ?? []) {
@@ -78,6 +93,12 @@ function ApproveSummary({ r }) {
       {evidence > 0 && <p>Se adjunta{evidence === 1 ? '' : 'n'} {evidence} archivo{evidence === 1 ? '' : 's'} de evidencia.</p>}
       {m.refundPending > 0 && <p>Queda un reintegro pendiente de {formatMoney(m.refundPending)} para facturación (el sistema no devuelve plata).</p>}
       {r.reason === 'falla' && evidence === 0 && <Notice kind="error">En una falla hacen falta fotos o video antes de aprobar.</Notice>}
+      {r.kind === 'cambio' && (r.newLines ?? []).length === 0 && (
+        <Notice kind="error">
+          Falta elegir el producto nuevo con Editar
+          {(r.requestedNewLines ?? []).length ? ` (el cliente pidió: ${r.requestedNewLines.map(lineText).join(', ')})` : ''}.
+        </Notice>
+      )}
     </div>
   );
 }
@@ -107,9 +128,10 @@ export function ActionDialog({ kind, r, saving, error, onCancel, onSubmit }) {
     return onSubmit({});
   };
 
-  const title = kind === 'approve' && r.odoo?.error ? 'Reintentar aprobación' : TITLES[kind];
+  const toManage = kind === 'approve' && isLocal(r);
+  const title = toManage ? 'Pasar a gestión' : (kind === 'approve' && r.odoo?.error ? 'Reintentar aprobación' : TITLES[kind]);
   return (
-    <Drawer title={title} onClose={onCancel} onSubmit={submit} saving={saving} submitLabel={SUBMIT[kind]}>
+    <Drawer title={title} onClose={onCancel} onSubmit={submit} saving={saving} submitLabel={toManage ? 'Pasar a gestión' : SUBMIT[kind]}>
       <Notice kind="error">{missing || error}</Notice>
       {kind === 'approve' && <ApproveSummary r={r} />}
       {kind === 'reject' && (
