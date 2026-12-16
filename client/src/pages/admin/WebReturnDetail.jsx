@@ -1,11 +1,13 @@
 // Detalle de un cambio o devolución web, con sus acciones según el estado.
 import { useEffect, useRef, useState } from 'react';
 import {
-  KIND_LABELS, REASON_LABELS, STATUS_LABELS, STATUS_TONES, isBusy, uploadWebReturnFile, webReturnAction,
+  PRIORITY_LABELS, PRIORITY_TONES, REASON_LABELS, displayStatus, isBusy, isLocal, priorityOf, typeLabel,
+  uploadWebReturnFile, webReturnAction,
 } from '../../lib/webReturns.js';
 import { Chip, Notice } from '../../components/ui.jsx';
 import { useApiData } from './adminParts.jsx';
 import { ActionBar, ActionDialog, FileButton } from './WebReturnActions.jsx';
+import { ManageCard, NotesCard } from './webReturnManage.jsx';
 import { CustomerCard, EvidenceCard, HistoryCard, LinesCard, LogisticsCard, MoneyCard, OdooCard } from './webReturnSections.jsx';
 import styles from './admin.module.css';
 import local from './webReturns.module.css';
@@ -71,18 +73,24 @@ export default function WebReturnDetail({ id, reloadKey = 0, notice, onNotice, o
   }
 
   const editable = r.status === 'pendiente_aprobacion';
+  const loc = isLocal(r);
+  const st = displayStatus(r);
+  const prio = priorityOf(r);
+  const refresh = () => { reload(); onChanged?.(); };
   return (
     <div className={styles.view}>
       <div><button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>← Volver a la lista</button></div>
       <header className={styles.viewHead}>
         <div className={local.titleRow}>
           <h1 className={styles.viewTitle}>{r.number}</h1>
-          <Chip tone={STATUS_TONES[r.status] ?? 'neutral'}>{STATUS_LABELS[r.status] ?? r.status}</Chip>
-          <span className={styles.muted}>{KIND_LABELS[r.kind] ?? r.kind} · {REASON_LABELS[r.reason] ?? r.reason}</span>
+          {loc && <span className={local.localBadge}>CAMBIO LOCAL</span>}
+          <Chip tone={st.tone}>{st.label}</Chip>
+          {prio !== 'normal' && <Chip tone={PRIORITY_TONES[prio]}>{PRIORITY_LABELS[prio]}</Chip>}
+          <span className={styles.muted}>{typeLabel(r)} · {REASON_LABELS[r.reason] ?? r.reason}</span>
           {r.purchase?.late && <Chip tone="removed">Fuera de plazo</Chip>}
           {busy && <span className={local.busy}>Procesando{r.busy?.by ? ` (${r.busy.by})` : ''}…</span>}
         </div>
-        <ActionBar r={r} locked={locked} onEdit={onEdit} open={open} onLabel={upload('label')} />
+        <ActionBar r={r} locked={locked} onEdit={loc ? null : onEdit}open={open} onLabel={upload('label')} />
       </header>
 
       <Notice kind="error" onClose={notice ? () => onNotice?.('') : undefined}>{notice}</Notice>
@@ -90,21 +98,25 @@ export default function WebReturnDetail({ id, reloadKey = 0, notice, onNotice, o
       {!dialog && <Notice kind="error" onClose={error ? () => setError('') : undefined}>{error}</Notice>}
 
       <div className={local.detailGrid}>
+        <ManageCard r={r} disabled={locked} onSaved={refresh} />
+        <NotesCard r={r} disabled={locked} onSaved={refresh} />
         <CustomerCard r={r} />
-        <MoneyCard r={r} />
+        {loc ? <LogisticsCard r={r} /> : <MoneyCard r={r} />}
         <div className={styles.span2}><LinesCard r={r} /></div>
         <div className={styles.span2}>
           <EvidenceCard r={r} upload={editable ? <FileButton label="Agregar evidencia" disabled={locked} onFile={upload('evidence')} /> : null} />
         </div>
-        <LogisticsCard r={r} />
-        <OdooCard
-          r={r}
-          retry={editable ? (
-            <button type="button" className="btn btn-secondary btn-sm" disabled={locked} onClick={() => open('approve')}>
-              {locked ? 'Procesando…' : 'Reintentar aprobación'}
-            </button>
-          ) : null}
-        />
+        {!loc && <LogisticsCard r={r} />}
+        {!loc && (
+          <OdooCard
+            r={r}
+            retry={editable ? (
+              <button type="button" className="btn btn-secondary btn-sm" disabled={locked} onClick={() => open('approve')}>
+                {locked ? 'Procesando…' : 'Reintentar aprobación'}
+              </button>
+            ) : null}
+          />
+        )}
         <div className={styles.span2}><HistoryCard r={r} /></div>
       </div>
 

@@ -1,5 +1,9 @@
 import { api } from './api.js';
 
+// Estados con los nombres de Cami, prioridad y armado de la tarjeta (puro, sin
+// imports, para poder probarlo con node: ver webReturnsDisplay.js).
+export * from './webReturnsDisplay.js';
+
 // Cambios y devoluciones web: etiquetas y consultas compartidas.
 export const STATUS_LABELS = {
   pendiente_aprobacion: 'Pendiente',
@@ -54,6 +58,9 @@ export const HISTORY_LABELS = {
   refundDone: 'Reintegro hecho',
   close: 'Cerrada',
   'stale-busy-cleared': 'Se liberó un proceso trabado',
+  meta: 'Cambió prioridad o responsable',
+  note: 'Nota interna',
+  'approved-manual': 'Pasada a gestión (sin Odoo)',
 };
 
 export const PICKING_STATE_LABELS = {
@@ -69,6 +76,23 @@ const BUSY_STALE_MS = 5 * 60 * 1000;
 export function isBusy(request, now = Date.now()) {
   const at = Date.parse(request?.busy?.at);
   return !!request?.busy && Number.isFinite(at) && now - at <= BUSY_STALE_MS;
+}
+
+// Prioridad y responsable: se pueden cambiar en cualquier estado.
+export const updateWebReturnMeta = (id, body) =>
+  api(`/admin/web-returns/${encodeURIComponent(id)}/meta`, { method: 'PATCH', body });
+
+// Nota interna (nunca la ve el cliente).
+export const addWebReturnNote = (id, text) =>
+  api(`/admin/web-returns/${encodeURIComponent(id)}/notes`, { method: 'POST', body: { text } });
+
+// Responsables posibles: usuarios admin activos del punto de venta.
+export async function fetchAdminNames() {
+  const users = await api('/admin/users');
+  return [...new Set((Array.isArray(users) ? users : [])
+    .filter((u) => u?.active !== false && (u?.role === 'admin' || u?.role === 'superadmin'))
+    .map((u) => String(u.name ?? '').trim())
+    .filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
 }
 
 export const webReturnAction = (id, action, body = {}) =>
