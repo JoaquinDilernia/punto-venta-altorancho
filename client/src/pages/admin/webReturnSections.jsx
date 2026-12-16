@@ -155,13 +155,16 @@ export function LinesCard({ r }) {
 export function MoneyCard({ r }) {
   const estimated = r.money?.differenceToCollect == null;
   const m = estimated ? estimateMoney(r) : r.money;
+  // Cambio pedido por el bot: hasta que se elige el producto nuevo no hay
+  // diferencia ni reintegro que calcular (si no, el nuevo contaba como $0).
+  const pendingNew = estimated && r.kind === 'cambio' && !(r.newLines ?? []).length;
   return (
     <Card title="Montos" aside={estimated ? <span className={styles.muted}>Estimado hasta aprobar</span> : null}>
       <div className={`${styles.kv} ${local.kv}`}>
         <Row label="Vuelve">{formatMoney(m.returnValue)}</Row>
-        {r.kind === 'cambio' && <Row label="Productos nuevos">{formatMoney(m.newValue)}</Row>}
-        <Row label="Diferencia a cobrar">{formatMoney(m.differenceToCollect)}</Row>
-        <Row label="Reintegro pendiente">{formatMoney(m.refundPending)}</Row>
+        {r.kind === 'cambio' && <Row label="Productos nuevos">{pendingNew ? 'Falta elegir (con Editar)' : formatMoney(m.newValue)}</Row>}
+        <Row label="Diferencia a cobrar">{pendingNew ? '—' : formatMoney(m.differenceToCollect)}</Row>
+        <Row label="Reintegro pendiente">{pendingNew ? '—' : formatMoney(m.refundPending)}</Row>
       </div>
       {r.money?.refundDoneAt && (
         <p className={styles.hint}>
@@ -169,6 +172,7 @@ export function MoneyCard({ r }) {
           {r.money.refundNote ? `: ${r.money.refundNote}` : ''}
         </p>
       )}
+      {pendingNew && <p className={styles.hint}>Si elegís el mismo producto que vuelve, el precio arranca en lo que pagó y la diferencia queda en $ 0.</p>}
       <p className={styles.hint}>El sistema no devuelve plata: el reintegro lo hace facturación y acá solo se marca.</p>
     </Card>
   );
