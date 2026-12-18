@@ -69,7 +69,7 @@ function Detail({ session, methodName, onDone }) {
           ))}
         </div>
       </div>
-      <CashApproval session={session} onDone={onDone} />
+      <CashApproval session={session} methodName={methodName} onDone={onDone} />
     </div>
   );
 }

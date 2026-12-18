@@ -4,18 +4,24 @@ import { formatMoney } from '../../lib/labels.js';
 import { formatDateTime } from '../../lib/format.js';
 import { Chip, Notice } from '../../components/ui.jsx';
 import styles from './admin.module.css';
+import CashApprovalMp, { isMpApproved } from './CashApprovalMp.jsx';
 
 // Cobros etapa 2: administración aprueba la caja cerrada y el POS manda a Odoo
 // los gastos, retiros, movimientos entre cajas y la diferencia del cierre.
+// Desde el 18/12/2026 el efectivo y Mercado Pago se aprueban por separado.
 const BOXES = { fiscal: 'Caja con factura', internal: 'Caja sin factura' };
 const EMPTY = { boxes: {}, categories: {}, differenceBox: null, registerSurplus: false };
 
 export function approvalStatus(session) {
   if (session.status !== 'cerrada') return { label: 'Abierta', tone: 'pending' };
   const s = session.approval?.status;
-  if (s === 'aprobada') return { label: 'Aprobada', tone: 'done' };
   if (s === 'error') return { label: 'Error al mandar a Odoo', tone: 'removed' };
   if (s === 'aprobando') return { label: 'Aprobando…', tone: 'sent' };
+  const cash = s === 'aprobada';
+  const mp = isMpApproved(session);
+  if (cash && mp) return { label: 'Aprobada', tone: 'done' };
+  if (cash) return { label: 'Falta Mercado Pago', tone: 'sent' };
+  if (mp) return { label: 'Falta efectivo', tone: 'sent' };
   return { label: 'Para aprobar', tone: 'pending' };
 }
 
@@ -57,7 +63,7 @@ function Manual({ items }) {
 function Approved({ approval }) {
   return (
     <div className={styles.approval}>
-      <h3 className={styles.cardTitle}>Caja aprobada <Chip tone="done">Aprobada</Chip></h3>
+      <h3 className={styles.cardTitle}>Efectivo <Chip tone="done">Aprobado</Chip></h3>
       <p className={styles.muted}>Aprobó {approval.approvedBy} el {formatDateTime(approval.approvedAt)}.</p>
       <Entries entries={approval.entries} withNames />
       {approval.surplus > 0 && <p><strong>Sobrante sin registrar:</strong> {formatMoney(approval.surplus)} (queda para revisar).</p>}
@@ -66,7 +72,18 @@ function Approved({ approval }) {
   );
 }
 
-export default function CashApproval({ session, onDone }) {
+// La aprobación de una caja cerrada: efectivo y Mercado Pago, cada uno con su OK.
+export default function CashApproval({ session, methodName, onDone }) {
+  if (session.status !== 'cerrada') return null;
+  return (
+    <>
+      <CashApprovalCash session={session} onDone={onDone} />
+      <CashApprovalMp session={session} methodName={methodName} onDone={onDone} />
+    </>
+  );
+}
+
+function CashApprovalCash({ session, onDone }) {
   const [decisions, setDecisions] = useState(session.approval?.decisions ?? EMPTY);
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
@@ -116,8 +133,8 @@ export default function CashApproval({ session, onDone }) {
 
   return (
     <div className={styles.approval}>
-      <h3 className={styles.cardTitle}>Aprobar caja</h3>
-      <p className={styles.muted}>Al aprobar, el POS registra en Odoo cada operación en el diario de la caja de la que sale la plata. Los cobros ya entraron a Odoo al confirmar cada venta.</p>
+      <h3 className={styles.cardTitle}>Efectivo</h3>
+      <p className={styles.muted}>Al aprobar el efectivo, el POS registra en Odoo cada operación en el diario de la caja de la que sale la plata. Los cobros ya entraron a Odoo al confirmar cada venta. Si el efectivo del local todavía no llegó, se puede aprobar Mercado Pago primero.</p>
       {session.approval?.status === 'error' && <Notice kind="error">La última vez falló: {session.approval.error}. Lo que ya se mandó no se repite al reintentar{Object.keys(session.approval.steps ?? {}).length ? ', y se sigue con las mismas decisiones' : ''}.</Notice>}
       <Notice kind="error">{error}</Notice>
 
@@ -199,7 +216,7 @@ export default function CashApproval({ session, onDone }) {
 
       <div className={styles.toolbar}>
         <button type="button" className="btn btn-primary" disabled={busy || !preview || preview.errors?.length > 0} onClick={approve}>
-          {busy ? 'Mandando a Odoo…' : session.approval?.status === 'error' ? 'Reintentar' : 'Aprobar caja y mandar a Odoo'}
+          {busy ? 'Mandando a Odoo…' : session.approval?.status === 'error' ? 'Reintentar' : 'Aprobar efectivo y mandar a Odoo'}
         </button>
       </div>
     </div>
