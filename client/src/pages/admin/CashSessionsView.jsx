@@ -48,7 +48,9 @@ function Detail({ session, methodName, onDone }) {
                 {summary.boxes.unassigned > 0 && <div><span>Gastos y retiros sin caja asignada</span><span className="num">− {formatMoney(summary.boxes.unassigned)}</span></div>}
               </>
             )}
-            {summary.usd?.amount > 0 && <div><span>Dólares recibidos</span><span className="num">{usd(summary.usd.amount)} ≈ {formatMoney(summary.usd.pesos)}</span></div>}
+            {summary.usdBox?.total > 0 ? (
+              <div><span>Caja en dólares (llega completa: ventas con factura {usd(summary.usdBox.fromSales.fiscal)} · sin factura {usd(summary.usdBox.fromSales.internal)} · ingresos {usd(summary.usdBox.movements)})</span><span className="num">{usd(summary.usdBox.total)}</span></div>
+            ) : summary.usd?.amount > 0 && <div><span>Dólares recibidos</span><span className="num">{usd(summary.usd.amount)} ≈ {formatMoney(summary.usd.pesos)}</span></div>}
           </div>
         ) : (
           <p className={styles.muted}>La caja sigue abierta: el resumen se calcula al cerrarla.</p>

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { api, getFxToday } from '../../lib/api.js';
-import { formatMoney, formatUsd, fxDay } from '../../lib/labels.js';
+import { formatMoney, formatUsd } from '../../lib/labels.js';
 import { round2 } from '../../lib/format.js';
 import { Chip, Notice } from '../../components/ui.jsx';
 import { moneyText, parseMoney } from './money.js';
@@ -10,13 +10,12 @@ import styles from './caja.module.css';
 const SPLIT_WARNING = 'Con pago dividido se aplica el menor descuento de los medios elegidos';
 const CONFIRM_NOUN = { venta: 'venta', cambio: 'cambio', devolucion: 'devolución' };
 const CASH_ONLY_METHODS = ['efectivo', 'efectivo_usd'];
-const NO_FX = 'No hay cotización del dólar de hoy';
 // Transferencia se puede repetir en el pago dividido (el cliente transfiere en
 // partes). Los medios con detalle (cuotas) también, con otro detalle.
 const TRANSFER_METHOD_ID = 'transferencia';
 
-// Efectivo USD se compara por `usd`: los pesos (`amount`) los fija el servidor al confirmar.
-const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.usd != null ? null : p.amount ?? null, withOp ? p.operationNumber ?? null : null, p.usd ?? null]));
+// Efectivo USD se compara por `usd` y la cotización: los pesos (`amount`) los fija el servidor al confirmar.
+const keyOf = (payments, withOp = true) => JSON.stringify((payments ?? []).map((p) => [p.methodId, p.detailId ?? null, p.usd != null ? null : p.amount ?? null, withOp ? p.operationNumber ?? null : null, p.usd ?? null, p.usd != null ? p.rate ?? null : null]));
 // N° de operación de Mercado Pago: solo dígitos (el servidor también lo limpia).
 const opDigits = (s) => String(s ?? '').replace(/\D/g, '') || null;
 const withOp = (p, raw) => { const op = opDigits(raw); return op ? { ...p, operationNumber: op } : p; };
@@ -161,23 +160,18 @@ export default function PaymentBox({
   const disabled = busy || confirming;
   const invoicesOk = locale?.invoices !== false;
 
-  // Cotización del día: se pide al elegir un medio en dólares. Sin cotización no se confirma.
+  // Cotización del dólar: la escribe la caja en cada venta (decisión 18/12/2026).
+  // El blue del día se muestra solo como referencia; si no llega, no frena nada.
   const usdWanted = mode === 'single' ? isUsd(single.methodId) : rows.some((r) => isUsd(r.methodId));
-  const [fx, setFx] = useState(null); // { date, rate, ... } | { error }
-  const fxRequest = useRef(null);
-  function loadFx() {
-    if (!fxRequest.current) {
-      fxRequest.current = getFxToday().then(
-        (r) => { setFx(r); return r; },
-        (err) => { fxRequest.current = null; setFx({ error: String(err.message ?? '').startsWith(NO_FX) ? err.message : NO_FX }); return null; },
-      );
-    }
-    return fxRequest.current;
-  }
+  const [rateText, setRateText] = useState(() => moneyText(saved.find((p) => p.usd != null)?.rate ?? ''));
+  const [blue, setBlue] = useState(null); // { date, rate } | null
+  const blueRequest = useRef(null);
   useEffect(() => {
-    if (editable && usdWanted && !fx) loadFx();
-  }, [editable, usdWanted]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rate = fx?.rate ?? null;
+    if (!editable || !usdWanted || blueRequest.current) return;
+    blueRequest.current = getFxToday().then((r) => setBlue(r?.rate ? r : null), () => { blueRequest.current = null; });
+  }, [editable, usdWanted]);
+  const rateIn = parseMoney(rateText);
+  const rate = rateIn.ok && rateIn.value > 0 ? round2(rateIn.value) : null;
   // Tolerancia de centavos con dólares: un centavo de dólar en pesos.
   const usdTol = rate ? round2(rate * 0.01) : 0;
   const usdIn = parseMoney(usdText);
@@ -197,13 +191,14 @@ export default function PaymentBox({
   const rowsPayload = () => {
     const parsed = rows.map((r) => ({ r, amount: parseMoney(r.amount) }));
     if (rows.length < 2 || parsed.some(({ r, amount }) => !rowComplete(r) || !amount.ok || amount.value <= 0)) return null;
+    if (!rate && rows.some((r) => isUsd(r.methodId))) return null;
     return parsed.map(({ r, amount }) => (isUsd(r.methodId)
-      ? { methodId: r.methodId, detailId: null, usd: round2(amount.value) }
+      ? { methodId: r.methodId, detailId: null, usd: round2(amount.value), rate }
       : withOp({ methodId: r.methodId, detailId: r.detailId || null, amount: round2(amount.value) }, r.operationNumber)));
   };
   const singlePayment = () => {
     if (!rowComplete(single)) return null;
-    if (isUsd(single.methodId)) return usdIn.ok && usdIn.value > 0 ? { methodId: single.methodId, detailId: null, usd: round2(usdIn.value) } : null;
+    if (isUsd(single.methodId)) return rate && usdIn.ok && usdIn.value > 0 ? { methodId: single.methodId, detailId: null, usd: round2(usdIn.value), rate } : null;
     return withOp({ methodId: single.methodId, detailId: single.detailId || null, amount: null }, single.operationNumber);
   };
   // Pesos de un pago: los de Efectivo USD salen de la cotización.
@@ -229,7 +224,7 @@ export default function PaymentBox({
   const splitDiff = mode === 'split' && desired && totals ? Math.abs(round2(due - desired.reduce((sum, d) => sum + pesosOf(d), 0))) : 0;
   if (editable && !noPayment) {
     if (usdWanted && !rate) {
-      paymentBlockers.push(fx?.error ? NO_FX : 'Buscando la cotización del dólar…');
+      paymentBlockers.push('Escribí la cotización del dólar');
     } else if (usdWanted && (exchange || hasGifts)) {
       paymentBlockers.push('Una venta en dólares no admite gift card ni cambio');
     } else if (!desired) {
@@ -269,12 +264,10 @@ export default function PaymentBox({
     if (m.currency === 'USD') {
       // Otra vez Efectivo USD: no se borra lo que ya se escribió.
       if (again && usdText) return;
-      // Se guarda ya un monto provisorio para que el desglose use su descuento; la
-      // caja después escribe y guarda lo que recibió (el campo queda vacío).
+      // Con la cotización ya escrita se guarda un monto provisorio para que el
+      // desglose use su descuento; la caja después escribe y guarda lo que recibió.
       setUsdText('');
-      const today = await loadFx();
-      // Si mientras tanto se eligió otro medio, no se pisa.
-      if (today?.rate && chosenMethod.current === m.id) onPatch({ payments: [{ methodId: m.id, detailId: null, usd: Math.max(0.01, round2(due / today.rate)) }] });
+      if (rate) onPatch({ payments: [{ methodId: m.id, detailId: null, usd: Math.max(0.01, round2(due / rate)), rate }] });
       return;
     }
     if (!m.details?.length) onPatch({ payments: [{ methodId: m.id, detailId: null }] });
@@ -305,7 +298,7 @@ export default function PaymentBox({
       setSingle({ methodId: first.methodId, detailId: '', operationNumber: '' });
       setUsdText(first.amount);
       const dollars = parseMoney(first.amount);
-      if (dollars.ok && dollars.value > 0) onPatch({ payments: [{ methodId: first.methodId, detailId: null, usd: round2(dollars.value) }] });
+      if (rate && dollars.ok && dollars.value > 0) onPatch({ payments: [{ methodId: first.methodId, detailId: null, usd: round2(dollars.value), rate }] });
     } else if (first) {
       setSingle({ methodId: first.methodId, detailId: first.detailId, operationNumber: first.operationNumber ?? '' });
       onPatch({ payments: [withOp({ methodId: first.methodId, detailId: first.detailId || null }, first.operationNumber)] });
@@ -316,7 +309,7 @@ export default function PaymentBox({
   const setRow = (i, change) => setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...change } : r)));
   // Al pasar de pesos a dólares (o al revés) el monto escrito ya no vale.
   const changeRowMethod = (i, change) => setRow(i, 'methodId' in change && isUsd(change.methodId) !== isUsd(rows[i].methodId) ? { ...change, amount: '' } : change);
-  // Pesos de una fila: las de Efectivo USD, a la cotización del día.
+  // Pesos de una fila: las de Efectivo USD, a la cotización escrita.
   const rowPesos = (r) => {
     const a = parseMoney(r.amount);
     if (!a.ok) return 0;
@@ -389,11 +382,20 @@ export default function PaymentBox({
               <h3 className={styles.sectionLabel}>Medio de pago{exchange ? ` (se cobra ${formatMoney(due)})` : ''}</h3>
               {withCredit && <p className={styles.hint}>Pagar con saldo no suma descuento de efectivo</p>}
               {creditConsumed && <Notice kind="info">El saldo ya se descontó: para cambiar el pago anulá el pedido y armalo de nuevo</Notice>}
-              {usdWanted && fx?.error && (
-                <>
-                  <Notice kind="error">{fx.error}</Notice>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={loadFx}>Probar de nuevo</button>
-                </>
+              {usdWanted && (
+                <label className="field">
+                  <span className="field-label">Cotización del dólar ($ por US$){blue ? ` · blue de hoy ${formatMoney(blue.rate)}` : ''}</span>
+                  <input
+                    className="input num"
+                    inputMode="decimal"
+                    placeholder="Ej. 1.450"
+                    value={rateText}
+                    disabled={payDisabled}
+                    onChange={(e) => setRateText(e.target.value)}
+                    onBlur={() => { if (mode === 'single') commitSingle(); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (mode === 'single') commitSingle(); } }}
+                  />
+                </label>
               )}
               {mode === 'single' ? (
                 <>
@@ -422,7 +424,7 @@ export default function PaymentBox({
                   )}
                   {singleUsd && rate && (
                     <>
-                      <p className="num"><strong>Total: {formatUsd(usdDue)}</strong> · Cotización blue del {fxDay(fx.date)}: {formatMoney(rate)}</p>
+                      <p className="num"><strong>Total: {formatUsd(usdDue)}</strong> a {formatMoney(rate)}</p>
                       <label className="field">
                         <span className="field-label">Recibido (US$)</span>
                         <input
@@ -456,13 +458,12 @@ export default function PaymentBox({
                       <OperationInput small method={methodById.get(r.methodId)} value={r.operationNumber} disabled={payDisabled} onChange={(v) => setRow(i, { operationNumber: v })} />
                       {r.methodId === creditMethod.id
                         ? <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title="Lo que falta, hasta el saldo disponible">Completar con saldo</button>
-                        : <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title={isUsd(r.methodId) ? 'Lo que falta, en dólares a la cotización del día' : 'Completar con lo que falta'}>{isUsd(r.methodId) ? 'Completar' : 'Resto'}</button>}
+                        : <button type="button" className="btn btn-ghost btn-sm" disabled={payDisabled} onClick={() => fillRest(i)} title={isUsd(r.methodId) ? 'Lo que falta, en dólares a la cotización escrita' : 'Completar con lo que falta'}>{isUsd(r.methodId) ? 'Completar' : 'Resto'}</button>}
                       {rows.length > 2 && <button type="button" className="btn btn-ghost btn-sm" aria-label="Quitar fila" disabled={payDisabled} onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>×</button>}
                     </div>
                     {r.methodId === TRANSFER_METHOD_ID && synced && transferStatus(i)}
                     </Fragment>
                   ))}
-                  {rate && rows.some((r) => isUsd(r.methodId)) && <p className={styles.hint}>Cotización blue del {fxDay(fx.date)}: {formatMoney(rate)}</p>}
                   <p className={`${styles.assign} num ${restOk ? styles.assignOk : styles.assignBad}`} role="status">
                     {restOk ? 'Montos completos' : rest > 0 ? `Falta asignar ${formatMoney(rest)}` : `Sobra ${formatMoney(-rest)}`}
                   </p>
