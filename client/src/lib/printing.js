@@ -66,14 +66,14 @@ export function saleReceiptHtml(order, ctx) {
     }
   }
   const collect = t.collect ?? t.total ?? 0;
-  // Efectivo USD: los dólares recibidos, la cotización del día y el vuelto en pesos.
+  // Efectivo USD: los dólares recibidos, la cotización que cargó la caja y el vuelto en pesos.
   const payments = (order.payments ?? []).map((p) => {
     if (p.usd == null) return row(esc(ctx.methodLabel(p)), formatMoney(p.amount ?? collect));
     const rate = order.fx?.rate ?? p.rate;
     const day = order.fx?.date ? ` del ${esc(fxDay(order.fx.date))}` : '';
     return [
       row(esc(ctx.methodLabel(p)), formatUsd(p.usd)),
-      rate ? `<tr><td colspan="2" class="sub">Cotización blue${day}: ${formatMoney(rate)}</td></tr>` : '',
+      rate ? `<tr><td colspan="2" class="sub">Cotización${day}: ${formatMoney(rate)}</td></tr>` : '',
       p.change > 0 ? row('Vuelto', formatMoney(p.change)) : '',
     ].join('');
   }).join('');
