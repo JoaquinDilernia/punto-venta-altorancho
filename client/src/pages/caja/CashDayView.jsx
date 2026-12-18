@@ -4,6 +4,7 @@ import { formatMoney, formatUsd } from '../../lib/labels.js';
 import { formatDateTime, formatTime, round2 } from '../../lib/format.js';
 import { Chip, Notice } from '../../components/ui.jsx';
 import { parseMoney } from './money.js';
+import CashExportButton from '../../components/CashExportButton.jsx';
 import styles from './caja.module.css';
 
 const REFRESH_MS = 15 * 1000;
@@ -366,7 +367,10 @@ export default function CashDayView({ config, scope, onChanged }) {
           <h2 className={styles.cardTitle}>La caja está cerrada</h2>
           <p className={styles.muted}>Abrila para empezar el día: sin caja abierta no se pueden confirmar ventas.</p>
           {lastClosed && (
-            <p>Último cierre ({formatDateTime(lastClosed.closedAt)}): efectivo contado <strong className="num">{formatMoney(lastClosed.countedCash)}</strong>.</p>
+            <>
+              <p>Último cierre ({formatDateTime(lastClosed.closedAt)}): efectivo contado <strong className="num">{formatMoney(lastClosed.countedCash)}</strong>.</p>
+              <p><CashExportButton sessionId={lastClosed.id} label="Descargar detalle del último cierre (Excel)" /></p>
+            </>
           )}
           <form className={styles.inlineForm} onSubmit={openCash}>
             {carry ? (
@@ -387,6 +391,7 @@ export default function CashDayView({ config, scope, onChanged }) {
           <section className={styles.card}>
             <h2 className={styles.cardTitle}>Caja abierta</h2>
             <p className={styles.muted}>Desde {formatDateTime(session.openedAt)} · abrió {session.openedBy}</p>
+            <p><CashExportButton sessionId={session.id} label="Descargar detalle de la caja (Excel)" /></p>
             <Summary summary={summary} config={config} />
           </section>
 

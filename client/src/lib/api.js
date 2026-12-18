@@ -20,6 +20,26 @@ export async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// Descarga un archivo del backend (con la sesión): el nombre lo da el servidor.
+export async function downloadFile(path, fallbackName = 'archivo') {
+  const token = getSession(roleForRoute())?.token;
+  const res = await fetch(`${API}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Error ${res.status}`);
+  }
+  const blob = await res.blob();
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')?.[1] ?? fallbackName;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // Cotización del dólar blue del día: { date, rate, compra, venta, source, ... }; 503 si no hay.
 export const getFxToday = () => api('/fx/today');
 

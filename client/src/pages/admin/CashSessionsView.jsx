@@ -5,6 +5,7 @@ import { Chip, EmptyState, Notice } from '../../components/ui.jsx';
 import { useApiData } from './adminParts.jsx';
 import styles from './admin.module.css';
 import CashApproval, { approvalStatus } from './CashApproval.jsx';
+import CashExportButton from '../../components/CashExportButton.jsx';
 
 const TYPE_LABELS = { gasto: 'Gasto', retiro: 'Retiro', ingreso_usd: 'Dólares', traspaso: 'Entre cajas' };
 const BOXES = { fiscal: 'Caja con factura', internal: 'Caja sin factura' };
@@ -53,6 +54,7 @@ function Detail({ session, methodName, onDone }) {
           <p className={styles.muted}>La caja sigue abierta: el resumen se calcula al cerrarla.</p>
         )}
         {session.notes ? <p style={{ marginTop: 'var(--s-3)' }}><strong>Notas:</strong> {session.notes}</p> : null}
+        <p style={{ marginTop: 'var(--s-3)' }}><CashExportButton sessionId={session.id} /></p>
       </div>
       <div>
         <h3 className={styles.cardTitle}>Movimientos</h3>
